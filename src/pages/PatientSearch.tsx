@@ -1,9 +1,9 @@
-// Public patient search page â€“ shown at the root route (/)
+// Public patient search page — shown at the root route (/)
 // Design: light theme, mobile-first, one accent colour (cyan-700), system font, WCAG AA.
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
-// â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Types ──────────────────────────────────────────────────────────────────────
 
 type ResourceSource = 'demo' | 'hospital' | 'hospital_reported' | 'phone'
 
@@ -40,7 +40,7 @@ const FILTER_CHIPS: FilterChip[] = ['All', 'General', 'Semi-special', 'Special',
 const TUMAKURU_LAT = 13.3379
 const TUMAKURU_LNG = 77.1173
 
-// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Helpers ────────────────────────────────────────────────────────────────────
 
 function minutesAgo(isoString: string): number {
   return Math.floor((Date.now() - new Date(isoString).getTime()) / 60_000)
@@ -99,7 +99,7 @@ function attachDistances(
     })
 }
 
-// â”€â”€ Source label config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Source label config ────────────────────────────────────────────────────────
 
 const SOURCE_CONFIG: Record<
   ResourceSource,
@@ -124,7 +124,7 @@ const SOURCE_CONFIG: Record<
   },
 }
 
-// â”€â”€ Sub-components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Sub-components ─────────────────────────────────────────────────────────────
 
 function ResourceRow({ res }: { res: Resource }) {
   const stale = isStale(res.updated_at)
@@ -160,14 +160,14 @@ function ResourceRow({ res }: { res: Resource }) {
       <p className={`text-sm font-semibold ${stale ? 'text-slate-400' : 'text-slate-700'}`}>
         {countText}
         {available != null && total != null && !stale && (
-          <span className="font-normal text-slate-500"> â€“ Reported available â€“ call to confirm</span>
+          <span className="font-normal text-slate-500"> — Reported available — call to confirm</span>
         )}
       </p>
 
       {/* Updated / stale line */}
       {stale ? (
         <p className="text-xs text-slate-500 italic">
-          âš  Unverified â€“ call hospital to confirm (updated {relativeTime(res.updated_at)})
+          ⚠️ Unverified — call hospital to confirm (updated {relativeTime(res.updated_at)})
         </p>
       ) : (
         <p className="text-xs text-slate-400">Updated {relativeTime(res.updated_at)}</p>
@@ -199,7 +199,7 @@ function HospitalCard({ hospital }: { hospital: HospitalWithResources }) {
               title="This hospital has been verified"
               aria-label="Verified hospital"
             >
-              âœ“ Verified
+              ✓ Verified
             </span>
           )}
           {hospital.phone && (
@@ -208,7 +208,7 @@ function HospitalCard({ hospital }: { hospital: HospitalWithResources }) {
               aria-label={`Call ${hospital.name} at ${hospital.phone}`}
               className="inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-800 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 transition-colors"
             >
-              ðŸ“ž Call hospital
+              📞 Call hospital
             </a>
           )}
         </div>
@@ -232,7 +232,7 @@ function HospitalCard({ hospital }: { hospital: HospitalWithResources }) {
   )
 }
 
-// â”€â”€ Main page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function PatientSearch() {
   // Raw data from Supabase (no distance attached yet)
@@ -252,12 +252,12 @@ export default function PatientSearch() {
   const rawRef = useRef<Omit<HospitalWithResources, 'distanceKm'>[]>([])
   const coordsRef = useRef<{ lat: number; lng: number } | null>(null)
 
-  // â”€â”€ Derived: does any visible row have source = "demo"? â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Derived: does any visible row have source = "demo"? ──────────────────────
   const hasDemoData = hospitals.some((h) =>
     h.resources.some((r) => (r.source ?? 'demo') === 'demo'),
   )
 
-  // â”€â”€ Recompute displayed list whenever raw data, coords, or filter change â”€â”€â”€â”€
+  // ── Recompute displayed list whenever raw data, coords, or filter change ────
 
   const recompute = useCallback(
     (
@@ -286,7 +286,7 @@ export default function PatientSearch() {
     [],
   )
 
-  // â”€â”€ Data fetching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Data fetching ────────────────────────────────────────────────────────────
 
   async function fetchAll(isRetry = false) {
     if (isRetry) setError(null)
@@ -323,7 +323,7 @@ export default function PatientSearch() {
     recompute(hosps, coordsRef.current, activeFilter)
   }
 
-  // â”€â”€ Realtime: patch a single resource row â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Realtime: patch a single resource row ───────────────────────────────────
 
   function applyResourceChange(payload: {
     eventType: 'INSERT' | 'UPDATE' | 'DELETE'
@@ -352,7 +352,7 @@ export default function PatientSearch() {
     recompute(updated, coordsRef.current, activeFilter)
   }
 
-  // Geolocation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Geolocation ──────────────────────────────────────────────────────────────
 
   function requestLocation() {
     if (!navigator.geolocation) {
@@ -364,7 +364,7 @@ export default function PatientSearch() {
     setGeoError(null)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        // Patient coords are NEVER sent to Supabase â€“ used only for local distance calc
+        // Patient coords are NEVER sent to Supabase — used only for local distance calc
         const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         coordsRef.current = coords
         setUserCoords(coords)
@@ -373,7 +373,7 @@ export default function PatientSearch() {
         recompute(rawRef.current, coords, activeFilter)
       },
       () => {
-        setGeoError('Location access denied â€“ showing nearest to Tumakuru city centre instead.')
+        setGeoError('Location access denied — showing nearest to Tumakuru city centre instead.')
         useFallback()
       },
       { timeout: 8000 },
@@ -389,7 +389,7 @@ export default function PatientSearch() {
     recompute(rawRef.current, coords, activeFilter)
   }
 
-  // â”€â”€ Effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Effects ──────────────────────────────────────────────────────────────────
 
   useEffect(() => {
     fetchAll()
@@ -429,11 +429,11 @@ export default function PatientSearch() {
     recompute(rawRef.current, coordsRef.current, activeFilter)
   }, [activeFilter, recompute])
 
-  // â”€â”€ Render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Render ───────────────────────────────────────────────────────────────────
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* â”€â”€ Skip link (accessibility) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── Skip link (accessibility) ──────────────────────────────────────── */}
       <a
         href="#results"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-cyan-700 focus:text-white focus:rounded-lg"
@@ -441,35 +441,35 @@ export default function PatientSearch() {
         Skip to results
       </a>
 
-      {/* â”€â”€ Offline / error banner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── Offline / error banner ─────────────────────────────────────────── */}
       {(offline || error) && (
         <div
           role="alert"
           aria-live="assertive"
           className="bg-red-50 border-b border-red-300 text-red-800 text-sm px-4 py-3 flex items-center gap-2"
         >
-          <span aria-hidden="true">âš </span>
+          <span aria-hidden="true">⚠️</span>
           <span>
             {offline
-              ? 'You are offline â€“ data may be outdated. Reconnect to see live availability.'
+              ? 'You are offline — data may be outdated. Reconnect to see live availability.'
               : `Could not load data: ${error}`}
           </span>
         </div>
       )}
 
-      {/* â”€â”€ Demo data banner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── Demo data banner ───────────────────────────────────────────────── */}
       {hasDemoData && (
         <div
           role="status"
           aria-live="polite"
           className="bg-amber-50 border-b border-amber-300 text-amber-800 text-sm px-4 py-3 flex items-center gap-2"
         >
-          <span aria-hidden="true">â„¹</span>
-          <span>Demo data â€“ not real availability. Contact the hospital to confirm.</span>
+          <span aria-hidden="true">ℹ️</span>
+          <span>Demo data — not real availability. Contact the hospital to confirm.</span>
         </div>
       )}
 
-      {/* â”€â”€ Geolocation error notice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── Geolocation error notice ────────────────────────────────────────── */}
       {geoError && (
         <div
           role="status"
@@ -481,7 +481,7 @@ export default function PatientSearch() {
       )}
 
       <main className="max-w-xl mx-auto px-4 pb-16">
-        {/* â”€â”€ Header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Header ──────────────────────────────────────────────────────── */}
         <header className="pt-6 pb-4 flex items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 leading-tight">
@@ -496,11 +496,11 @@ export default function PatientSearch() {
             aria-label="Emergency: Call 112"
             className="flex-shrink-0 inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl focus-visible:outline-2 focus-visible:outline-red-700 focus-visible:outline-offset-2 transition-colors"
           >
-            ðŸš¨ Emergency? Call 112
+            🚨 Emergency? Call 112
           </a>
         </header>
 
-        {/* â”€â”€ Location section â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Location section ─────────────────────────────────────────────── */}
         <section aria-label="Find hospitals near you" className="mb-5">
           <button
             onClick={requestLocation}
@@ -508,7 +508,7 @@ export default function PatientSearch() {
             aria-label="Find hospitals near my current location"
             className="w-full min-h-14 text-base font-bold text-white bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 rounded-2xl focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 transition-colors flex items-center justify-center gap-2"
           >
-            {geoLoading ? 'Detecting locationâ€¦' : 'ðŸ“ Find hospitals near me'}
+            {geoLoading ? 'Detecting location...' : '📍 Find hospitals near me'}
           </button>
 
           {/* Fallback button */}
@@ -530,7 +530,7 @@ export default function PatientSearch() {
           )}
         </section>
 
-        {/* â”€â”€ Filter chips â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Filter chips ─────────────────────────────────────────────────── */}
         <section aria-label="Filter by bed category" className="mb-5">
           <div
             role="group"
@@ -558,12 +558,12 @@ export default function PatientSearch() {
           </div>
         </section>
 
-        {/* â”€â”€ Results â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Results ──────────────────────────────────────────────────────── */}
         <section id="results" aria-label="Hospital list" aria-live="polite">
           {/* Loading */}
           {loading && (
             <p className="text-slate-500 text-sm py-6 text-center">
-              Loading hospitalsâ€¦
+              Loading hospitals...
             </p>
           )}
 
@@ -586,7 +586,7 @@ export default function PatientSearch() {
           )}
         </section>
 
-        {/* â”€â”€ Legend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Legend ───────────────────────────────────────────────────────── */}
         {!loading && hospitals.length > 0 && (
           <footer className="mt-8 pt-4 border-t border-slate-200">
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
@@ -607,7 +607,7 @@ export default function PatientSearch() {
               </li>
               <li className="flex items-center gap-2">
                 <span className="inline-block w-2 h-2 rounded-full bg-amber-300 flex-shrink-0" aria-hidden="true" />
-                Greyed-out row = Data over 2 hours old â€“ call to confirm
+                Greyed-out row = Data over 2 hours old — call to confirm
               </li>
             </ul>
             <p className="mt-3 text-xs text-slate-400">
