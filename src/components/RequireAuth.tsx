@@ -1,4 +1,4 @@
-﻿// Protected route wrapper â€“ redirects unauthenticated users to /staff
+// Protected route wrapper â€“ redirects unauthenticated users to /staff
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'

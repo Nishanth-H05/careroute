@@ -273,7 +273,7 @@ function DashboardContent() {
 
     const { error } = await supabase
       .from('resources')
-      .update({ available: next, updated_at: new Date().toISOString() })
+      .update({ available: next, updated_at: new Date().toISOString(), source: 'hospital_reported' })
       .eq('id', resource.id)
 
     if (error) {
@@ -301,7 +301,7 @@ function DashboardContent() {
     const now = new Date().toISOString()
     const { error } = await supabase
       .from('resources')
-      .update({ available: count, updated_at: now })
+      .update({ available: count, updated_at: now, source: 'hospital_reported' })
       .eq('id', resource.id)
 
     if (error) {

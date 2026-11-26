@@ -1,4 +1,4 @@
-﻿// Staff login page â€“ email + password form using Supabase Auth; no signup option (SPEC rule 4)
+// Staff login page â€“ email + password form using Supabase Auth; no signup option (SPEC rule 4)
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'

@@ -1,19 +1,20 @@
-﻿// Public patient search page â€“ shown at the root route (/)
+// Public patient search page â€“ shown at the root route (/)
 // Design: light theme, mobile-first, one accent colour (cyan-700), system font, WCAG AA.
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
 // â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-type ResourceSource = 'demo' | 'hospital' | 'phone'
+type ResourceSource = 'demo' | 'hospital' | 'hospital_reported' | 'phone'
 
 interface Hospital {
   id: string
   name: string
+  address: string | null
   verified: boolean
   phone: string | null
-  latitude: number | null
-  longitude: number | null
+  lat: number | null
+  lng: number | null
 }
 
 interface Resource {
@@ -86,8 +87,8 @@ function attachDistances(
     .map((h) => ({
       ...h,
       distanceKm:
-        h.latitude != null && h.longitude != null
-          ? haversineKm(userLat, userLng, h.latitude, h.longitude)
+        h.lat != null && h.lng != null
+          ? haversineKm(userLat, userLng, h.lat, h.lng)
           : null,
     }))
     .sort((a, b) => {
@@ -109,6 +110,11 @@ const SOURCE_CONFIG: Record<
     className: 'text-slate-500 bg-slate-100 border-slate-300',
   },
   hospital: {
+    label: 'Reported by hospital',
+    className: 'text-cyan-800 bg-cyan-50 border-cyan-300',
+  },
+  // DB legacy value – treated the same as 'hospital'
+  hospital_reported: {
     label: 'Reported by hospital',
     className: 'text-cyan-800 bg-cyan-50 border-cyan-300',
   },
@@ -179,6 +185,9 @@ function HospitalCard({ hospital }: { hospital: HospitalWithResources }) {
       <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-bold text-slate-900 leading-tight">{hospital.name}</h2>
+          {hospital.address && (
+            <p className="text-xs text-slate-500 leading-snug">{hospital.address}</p>
+          )}
           {hospital.distanceKm != null && (
             <p className="text-sm text-slate-500">{formatDistance(hospital.distanceKm)}</p>
           )}
@@ -285,7 +294,7 @@ export default function PatientSearch() {
     const [{ data: hData, error: hErr }, { data: rData, error: rErr }] = await Promise.all([
       supabase
         .from('hospitals')
-        .select('id, name, verified, phone, latitude, longitude')
+        .select('id, name, address, verified, phone, lat, lng')
         .order('name'),
       supabase
         .from('resources')
@@ -302,8 +311,9 @@ export default function PatientSearch() {
       ...h,
       verified: h.verified ?? false,
       phone: h.phone ?? null,
-      latitude: h.latitude ?? null,
-      longitude: h.longitude ?? null,
+      address: h.address ?? null,
+      lat: h.lat ?? null,
+      lng: h.lng ?? null,
       resources: (rData ?? []).filter((r) => r.hospital_id === h.id),
     }))
 
