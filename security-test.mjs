@@ -23,8 +23,11 @@ console.log(upd && upd.length > 0 ? 'FAIL: edited another hospital!' : 'PASS: up
 const { error: insErr } = await sb.from('resources').insert({ hospital_id: hosp.id, category: 'General', total: 1, available: 1 })
 console.log(insErr ? 'PASS: insert blocked' : 'FAIL: inserted into another hospital!')
 
-const { error: hErr } = await sb.from('hospitals').insert({ name: 'Fake', lat: 0, lng: 0 })
+const { error: hErr } = await sb.from('hospitals').insert({ name: 'Fake', lat: 13.3, lng: 77.1 })
 console.log(hErr ? 'PASS: hospital creation blocked' : 'FAIL: created a hospital!')
+
+const { data: hUpd, error: hUpdErr } = await sb.from('hospitals').update({ name: 'Hacked' }).eq('id', hosp.id).select()
+console.log((hUpdErr || !hUpd || hUpd.length === 0) ? 'PASS: hospital update blocked' : 'FAIL: updated a hospital!')
 
 const { data: after } = await sb.from('resources').select('available').eq('id', target.id).single()
 console.log('Hospital A ICU available after:', after.available)
