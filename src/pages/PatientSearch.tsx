@@ -1,57 +1,42 @@
-// Public patient search page — shown at the root route (/)
+// Public patient search page – shown at the root route (/)
 // Design: light theme, mobile-first, one accent colour (cyan-700), system font, WCAG AA.
-import { useEffect, useRef, useState, useCallback } from 'react'
+// Data flow: raw hospitals + resources live in state; the visible list is DERIVED from them
+// (search.ts), so realtime updates can never reset or fight the user's filter.
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import {
+  CATEGORIES,
+  TOWNS,
+  RADII_KM,
+  STALE_MINUTES,
+  applyResourceChange,
+  isStale,
+  minutesSince,
+  normalizeSource,
+  searchHospitals,
+  type CategoryFilter,
+  type Hospital,
+  type HospitalView,
+  type Origin,
+  type Resource,
+  type SourceKey,
+} from '../lib/search'
 
-// ── Types ──────────────────────────────────────────────────────────────────────
+const FILTER_CHIPS: CategoryFilter[] = ['All', ...CATEGORIES]
+const HOSPITAL_COLS = 'id, name, address, phone, lat, lng, verified'
+const RESOURCE_COLS = 'id, hospital_id, category, available, total, updated_at, source'
 
-type ResourceSource = 'demo' | 'hospital' | 'hospital_reported' | 'phone'
-
-interface Hospital {
-  id: string
-  name: string
-  address: string | null
-  verified: boolean
-  phone: string | null
-  lat: number | null
-  lng: number | null
+const SOURCE_CONFIG: Record<SourceKey, { label: string; className: string }> = {
+  demo: { label: 'Demo data', className: 'bg-slate-100 text-slate-600 border-slate-300' },
+  hospital_reported: { label: 'Reported by hospital', className: 'bg-cyan-50 text-cyan-800 border-cyan-300' },
+  hospital_confirmed: { label: 'Independently confirmed', className: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
+  unknown: { label: 'Source unknown', className: 'bg-amber-50 text-amber-800 border-amber-300' },
 }
-
-interface Resource {
-  id: string
-  hospital_id: string
-  category: string
-  available: number | null
-  total: number | null
-  updated_at: string // ISO timestamptz
-  source: ResourceSource | null
-}
-
-interface HospitalWithResources extends Hospital {
-  resources: Resource[]
-  distanceKm: number | null
-}
-
-type FilterChip = 'All' | 'General' | 'Semi-special' | 'Special' | 'ICU'
-
-const FILTER_CHIPS: FilterChip[] = ['All', 'General', 'Semi-special', 'Special', 'ICU']
-
-// Tumakuru city centre fallback coordinates
-const TUMAKURU_LAT = 13.3379
-const TUMAKURU_LNG = 77.1173
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-function minutesAgo(isoString: string): number {
-  return Math.floor((Date.now() - new Date(isoString).getTime()) / 60_000)
-}
-
-function isStale(isoString: string): boolean {
-  return minutesAgo(isoString) > 120
-}
-
-function relativeTime(isoString: string): string {
-  const mins = minutesAgo(isoString)
+function relativeTime(iso: string, now: number): string {
+  const mins = minutesSince(iso, now)
   if (mins < 1) return 'just now'
   if (mins < 60) return `${mins} min ago`
   const h = Math.floor(mins / 60)
@@ -59,566 +44,487 @@ function relativeTime(isoString: string): string {
   return m === 0 ? `${h}h ago` : `${h}h ${m}m ago`
 }
 
-/** Haversine distance in km between two lat/lng pairs. */
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371
-  const dLat = ((lat2 - lat1) * Math.PI) / 180
-  const dLng = ((lng2 - lng1) * Math.PI) / 180
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+function formatDistance(km: number | null): string {
+  if (km == null) return ''
+  return km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(1)} km away`
 }
 
-function formatDistance(km: number): string {
-  if (km < 1) return `${Math.round(km * 1000)} m away`
-  return `${km.toFixed(1)} km away`
+function telHref(phone: string): string {
+  return `tel:${phone.replace(/[^\d+]/g, '')}`
 }
 
-/** Assign distances and sort nearest-first. */
-function attachDistances(
-  hospitals: Omit<HospitalWithResources, 'distanceKm'>[],
-  userLat: number,
-  userLng: number,
-): HospitalWithResources[] {
-  return hospitals
-    .map((h) => ({
-      ...h,
-      distanceKm:
-        h.lat != null && h.lng != null
-          ? haversineKm(userLat, userLng, h.lat, h.lng)
-          : null,
-    }))
-    .sort((a, b) => {
-      if (a.distanceKm == null && b.distanceKm == null) return 0
-      if (a.distanceKm == null) return 1
-      if (b.distanceKm == null) return -1
-      return a.distanceKm - b.distanceKm
-    })
+// Only the hospital's coordinates are sent to the maps app; the user's position is not
+// included – the maps app uses its own "current location" as the start point.
+function directionsHref(h: Hospital): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${h.lat},${h.lng}`
 }
 
-// ── Source label config ────────────────────────────────────────────────────────
+// ── Bed row ────────────────────────────────────────────────────────────────────
 
-const SOURCE_CONFIG: Record<
-  ResourceSource,
-  { label: string; className: string }
-> = {
-  demo: {
-    label: 'Demo data',
-    className: 'text-slate-500 bg-slate-100 border-slate-300',
-  },
-  hospital: {
-    label: 'Reported by hospital',
-    className: 'text-cyan-800 bg-cyan-50 border-cyan-300',
-  },
-  // DB legacy value – treated the same as 'hospital'
-  hospital_reported: {
-    label: 'Reported by hospital',
-    className: 'text-cyan-800 bg-cyan-50 border-cyan-300',
-  },
-  phone: {
-    label: 'Confirmed by phone',
-    className: 'text-emerald-800 bg-emerald-50 border-emerald-300',
-  },
-}
-
-// ── Sub-components ─────────────────────────────────────────────────────────────
-
-function ResourceRow({ res }: { res: Resource }) {
-  const stale = isStale(res.updated_at)
-  const available = res.available ?? null
-  const total = res.total ?? null
-  const sourceKey = (res.source ?? 'demo') as ResourceSource
-  const src = SOURCE_CONFIG[sourceKey] ?? SOURCE_CONFIG.demo
-
-  const countText =
-    available != null && total != null
-      ? `${available} available of ${total}`
-      : 'Not reported'
+function BedRow({ category, res, highlight, now }: { category: string; res: Resource | undefined; highlight: boolean; now: number }) {
+  const src = normalizeSource(res?.source)
+  const cfg = SOURCE_CONFIG[src]
+  const stale = !!res && res.available != null && isStale(res.updated_at, now)
+  const unreported = !res || res.available == null
 
   return (
-    <div
+    <li
       className={`flex flex-col gap-1 py-3 px-3 rounded-md border ${
-        stale ? 'opacity-60 border-slate-200 bg-slate-50' : 'border-transparent bg-white'
-      }`}
-      aria-label={`${res.category}: ${countText}`}
+        highlight ? 'border-cyan-400 bg-cyan-50/40' : 'border-slate-100 bg-white'
+      } ${stale ? 'opacity-80' : ''}`}
     >
-      {/* Top row: category + source label */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-slate-800 text-base">{res.category}</span>
-        <span
-          className={`text-xs font-medium px-2 py-0.5 rounded border ${src.className}`}
-          aria-label={`Data source: ${src.label}`}
-        >
-          {src.label}
-        </span>
+        <span className="font-medium text-slate-800 text-base">{category}</span>
+        {res && !unreported && (
+          <span className={`text-xs font-medium px-2 py-0.5 rounded border ${cfg.className}`}>{cfg.label}</span>
+        )}
       </div>
 
-      {/* Count line */}
-      <p className={`text-sm font-semibold ${stale ? 'text-slate-400' : 'text-slate-700'}`}>
-        {countText}
-        {available != null && total != null && !stale && (
-          <span className="font-normal text-slate-500"> — Reported available — call to confirm</span>
-        )}
-      </p>
-
-      {/* Updated / stale line */}
-      {stale ? (
-        <p className="text-xs text-slate-500 italic">
-          ⚠️ Unverified — call hospital to confirm (updated {relativeTime(res.updated_at)})
-        </p>
+      {unreported ? (
+        <p className="text-sm text-slate-500 italic">Not reported – call to ask</p>
       ) : (
-        <p className="text-xs text-slate-400">Updated {relativeTime(res.updated_at)}</p>
+        <>
+          <p className={`text-sm font-semibold ${stale ? 'text-slate-500' : 'text-slate-800'}`}>
+            {res.available} available{res.total != null ? ` of ${res.total}` : ''}
+            {res.available === 0 && <span className="font-normal text-slate-500"> – none reported free</span>}
+          </p>
+          <p className="text-xs text-slate-500">
+            Updated {relativeTime(res.updated_at, now)}
+            {stale && (
+              <span className="ml-2 font-semibold text-amber-700">
+                Possibly out of date (over {STALE_MINUTES / 60} h) – call to confirm
+              </span>
+            )}
+          </p>
+        </>
       )}
-    </div>
+    </li>
   )
 }
 
-function HospitalCard({ hospital }: { hospital: HospitalWithResources }) {
-  const hasAnyResource = hospital.resources.length > 0
+// ── Hospital card ──────────────────────────────────────────────────────────────
 
+function HospitalCard({ hospital, category, now }: { hospital: HospitalView; category: CategoryFilter; now: number }) {
   return (
     <li className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm">
-      {/* Card header */}
-      <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
+      <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <h2 className="text-lg font-bold text-slate-900 leading-tight">{hospital.name}</h2>
-          {hospital.address && (
-            <p className="text-xs text-slate-500 leading-snug">{hospital.address}</p>
-          )}
-          {hospital.distanceKm != null && (
-            <p className="text-sm text-slate-500">{formatDistance(hospital.distanceKm)}</p>
-          )}
-        </div>
-        <div className="flex items-center gap-2 flex-shrink-0 mt-0.5">
           {hospital.verified && (
-            <span
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2 py-0.5"
-              title="This hospital has been verified"
-              aria-label="Verified hospital"
-            >
-              ✓ Verified
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2 py-0.5">
+              ✓ Listed &amp; checked
             </span>
           )}
-          {hospital.phone && (
-            <a
-              href={`tel:${hospital.phone}`}
-              aria-label={`Call ${hospital.name} at ${hospital.phone}`}
-              className="inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-800 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 transition-colors"
-            >
-              📞 Call hospital
-            </a>
-          )}
         </div>
+        {hospital.address && <p className="text-sm text-slate-600 mt-0.5">{hospital.address}</p>}
+        {hospital.distanceKm != null && (
+          <p className="text-sm font-semibold text-cyan-800 mt-0.5">
+            {formatDistance(hospital.distanceKm)} <span className="font-normal text-slate-500">(straight line)</span>
+          </p>
+        )}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {hospital.phone ? (
+            <a
+              href={telHref(hospital.phone)}
+              className="inline-flex items-center justify-center gap-1.5 min-h-12 px-3 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-800 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+              aria-label={`Call ${hospital.name} at ${hospital.phone}`}
+            >
+              📞 Call
+            </a>
+          ) : (
+            <span className="inline-flex items-center justify-center min-h-12 px-3 text-sm text-slate-500 bg-slate-100 rounded-xl">
+              No phone listed
+            </span>
+          )}
+          <a
+            href={directionsHref(hospital)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-1.5 min-h-12 px-3 text-sm font-semibold text-cyan-800 bg-white border border-cyan-300 hover:bg-cyan-50 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            aria-label={`Get directions to ${hospital.name}`}
+          >
+            🧭 Directions
+          </a>
+        </div>
+        {hospital.phone && <p className="text-xs text-slate-500 mt-1.5">{hospital.phone}</p>}
       </div>
 
-      {/* Bed rows */}
       <div className="px-3 py-2">
-        {!hasAnyResource ? (
-          <p className="text-sm text-slate-400 italic py-2">No bed data reported.</p>
-        ) : (
-          <ul className="flex flex-col gap-1" aria-label={`Bed categories for ${hospital.name}`}>
-            {hospital.resources.map((res) => (
-              <li key={res.id}>
-                <ResourceRow res={res} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <ul className="flex flex-col gap-1" aria-label={`Bed categories for ${hospital.name}`}>
+          {CATEGORIES.map((c) => (
+            <BedRow
+              key={c}
+              category={c}
+              res={hospital.resources.find((r) => r.category === c)}
+              highlight={category === c}
+              now={now}
+            />
+          ))}
+        </ul>
       </div>
     </li>
   )
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+// ── Page ───────────────────────────────────────────────────────────────────────
+
+type GeoState = 'idle' | 'locating' | 'denied' | 'unavailable'
+type LiveState = 'connecting' | 'live' | 'down'
 
 export default function PatientSearch() {
-  // Raw data from Supabase (no distance attached yet)
-
-  // Displayed list (with distances, sorted, filtered)
-  const [hospitals, setHospitals] = useState<HospitalWithResources[]>([])
+  const [hospitals, setHospitals] = useState<Hospital[]>([])
+  const [resources, setResources] = useState<Resource[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [offline, setOffline] = useState(!navigator.onLine)
-  const [activeFilter, setActiveFilter] = useState<FilterChip>('All')
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null)
-  const [locationLabel, setLocationLabel] = useState<string>('') // what location was used
-  const [geoLoading, setGeoLoading] = useState(false)
-  const [geoError, setGeoError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Stable ref so realtime handler always sees current raw data
-  const rawRef = useRef<Omit<HospitalWithResources, 'distanceKm'>[]>([])
-  const coordsRef = useRef<{ lat: number; lng: number } | null>(null)
+  const [origin, setOrigin] = useState<Origin | null>(null)
+  const [originLabel, setOriginLabel] = useState('')
+  const [geo, setGeo] = useState<GeoState>('idle')
 
-  // ── Derived: does any visible row have source = "demo"? ──────────────────────
-  const hasDemoData = hospitals.some((h) =>
-    h.resources.some((r) => (r.source ?? 'demo') === 'demo'),
-  )
+  const [category, setCategory] = useState<CategoryFilter>('All')
+  const [query, setQuery] = useState('')
+  const [minRadiusIdx, setMinRadiusIdx] = useState(0)
 
-  // ── Recompute displayed list whenever raw data, coords, or filter change ────
+  const [live, setLive] = useState<LiveState>('connecting')
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
+  const [now, setNow] = useState(() => Date.now())
 
-  const recompute = useCallback(
-    (
-      raw: Omit<HospitalWithResources, 'distanceKm'>[],
-      coords: { lat: number; lng: number } | null,
-      filter: FilterChip,
-    ) => {
-      const lat = coords?.lat ?? TUMAKURU_LAT
-      const lng = coords?.lng ?? TUMAKURU_LNG
-      const withDist = attachDistances(raw, lat, lng)
-
-      const filtered =
-        filter === 'All'
-          ? withDist
-          : withDist
-              .map((h) => ({
-                ...h,
-                resources: h.resources.filter(
-                  (r) => r.category.toLowerCase() === filter.toLowerCase(),
-                ),
-              }))
-              .filter((h) => h.resources.length > 0)
-
-      setHospitals(filtered)
-    },
-    [],
-  )
-
-  // ── Data fetching ────────────────────────────────────────────────────────────
-
-  async function fetchAll(isRetry = false) {
-    if (isRetry) setError(null)
-
-    const [{ data: hData, error: hErr }, { data: rData, error: rErr }] = await Promise.all([
-      supabase
-        .from('hospitals')
-        .select('id, name, address, verified, phone, lat, lng')
-        .order('name'),
-      supabase
-        .from('resources')
-        .select('id, hospital_id, category, available, total, updated_at, source'),
+  // Fetch everything. A failed request is an ERROR state, never an empty result list.
+  const load = useCallback(async (quiet: boolean) => {
+    if (!quiet) setLoading(true)
+    const [h, r] = await Promise.all([
+      supabase.from('hospitals').select(HOSPITAL_COLS),
+      supabase.from('resources').select(RESOURCE_COLS),
     ])
-
-    if (hErr || rErr) {
-      setError((hErr ?? rErr)!.message)
-      setLoading(false)
-      return
+    if (h.error || r.error) {
+      setLoadError('Could not load hospital data. Check your connection and try again. In an emergency call 112.')
+    } else {
+      setHospitals((h.data ?? []) as Hospital[])
+      setResources((r.data ?? []) as Resource[])
+      setLoadError(null)
     }
-
-    const hosps: Omit<HospitalWithResources, 'distanceKm'>[] = (hData ?? []).map((h) => ({
-      ...h,
-      verified: h.verified ?? false,
-      phone: h.phone ?? null,
-      address: h.address ?? null,
-      lat: h.lat ?? null,
-      lng: h.lng ?? null,
-      resources: (rData ?? []).filter((r) => r.hospital_id === h.id),
-    }))
-
-    rawRef.current = hosps
-    setError(null)
     setLoading(false)
-    recompute(hosps, coordsRef.current, activeFilter)
-  }
+  }, [])
 
-  // ── Realtime: patch a single resource row ───────────────────────────────────
+  useEffect(() => {
+    void load(false)
+  }, [load])
 
-  function applyResourceChange(payload: {
-    eventType: 'INSERT' | 'UPDATE' | 'DELETE'
-    new: Partial<Resource>
-    old: Partial<Resource>
-  }) {
-    const updated = rawRef.current.map((h) => {
-      let resources = [...h.resources]
-
-      if (payload.eventType === 'DELETE') {
-        resources = resources.filter((r) => r.id !== payload.old.id)
-      } else if (payload.eventType === 'INSERT') {
-        if (payload.new.hospital_id === h.id) {
-          resources = [...resources, payload.new as Resource]
-        }
-      } else if (payload.eventType === 'UPDATE') {
-        resources = resources.map((r) =>
-          r.id === payload.new.id ? { ...r, ...(payload.new as Resource) } : r,
+  // Realtime: merge changes into the raw list only – the visible list is derived, so filters are unaffected.
+  useEffect(() => {
+    const channel = supabase
+      .channel('resources-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'resources' }, (payload) => {
+        setResources((prev) =>
+          applyResourceChange(prev, {
+            eventType: payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE',
+            new: payload.new as Partial<Resource>,
+            old: payload.old as Partial<Resource>,
+          }),
         )
+      })
+      .subscribe((status) => {
+        setLive(status === 'SUBSCRIBED' ? 'live' : status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED' ? 'down' : 'connecting')
+      })
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [])
+
+  // Keep "x min ago" honest, and re-sync when the tab comes back or the network returns.
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setNow(Date.now())
+        void load(true)
       }
+    }
+    const goOnline = () => {
+      setOnline(true)
+      void load(true)
+    }
+    const goOffline = () => setOnline(false)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', goOnline)
+    window.addEventListener('offline', goOffline)
+    return () => {
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', goOnline)
+      window.removeEventListener('offline', goOffline)
+    }
+  }, [load])
 
-      return { ...h, resources }
-    })
-
-    rawRef.current = updated
-    recompute(updated, coordsRef.current, activeFilter)
-  }
-
-  // Geolocation ──────────────────────────────────────────────────────────────
-
-  function requestLocation() {
-    if (!navigator.geolocation) {
-      setGeoError('Geolocation not supported by this browser.')
-      useFallback()
+  const useMyLocation = () => {
+    if (!('geolocation' in navigator)) {
+      setGeo('unavailable')
       return
     }
-    setGeoLoading(true)
-    setGeoError(null)
+    setGeo('locating')
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        // Patient coords are NEVER sent to Supabase — used only for local distance calc
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude }
-        coordsRef.current = coords
-        setUserCoords(coords)
-        setLocationLabel('Near you')
-        setGeoLoading(false)
-        recompute(rawRef.current, coords, activeFilter)
+        // Held in memory only – never stored or sent to our servers.
+        setOrigin({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+        setOriginLabel('your current location')
+        setMinRadiusIdx(0)
+        setGeo('idle')
       },
-      () => {
-        setGeoError('Location access denied — showing nearest to Tumakuru city centre instead.')
-        useFallback()
-      },
-      { timeout: 8000 },
+      (err) => setGeo(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable'),
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
   }
 
-  function useFallback() {
-    const coords = { lat: TUMAKURU_LAT, lng: TUMAKURU_LNG }
-    coordsRef.current = coords
-    setUserCoords(coords)
-    setLocationLabel('Tumakuru city centre (fallback)')
-    setGeoLoading(false)
-    recompute(rawRef.current, coords, activeFilter)
+  const chooseTown = (name: string) => {
+    const t = TOWNS.find((x) => x.name === name)
+    if (!t) return
+    setOrigin({ lat: t.lat, lng: t.lng })
+    setOriginLabel(`${t.name} (approximate)`)
+    setMinRadiusIdx(0)
+    setGeo('idle')
   }
 
-  // ── Effects ──────────────────────────────────────────────────────────────────
+  const result = useMemo(
+    () => searchHospitals({ hospitals, resources, origin, category, query, minRadiusIdx }),
+    [hospitals, resources, origin, category, query, minRadiusIdx],
+  )
 
-  useEffect(() => {
-    fetchAll()
-
-    const channel = supabase
-      .channel('resources-live')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'resources' },
-        (payload) => {
-          applyResourceChange(payload as Parameters<typeof applyResourceChange>[0])
-        },
-      )
-      .subscribe()
-
-    function handleOnline() {
-      setOffline(false)
-      fetchAll(true)
-    }
-    function handleOffline() {
-      setOffline(true)
-    }
-
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-
-    return () => {
-      supabase.removeChannel(channel)
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  // Re-filter when activeFilter changes
-  useEffect(() => {
-    recompute(rawRef.current, coordsRef.current, activeFilter)
-  }, [activeFilter, recompute])
-
-  // ── Render ───────────────────────────────────────────────────────────────────
+  const anyDemoVisible = result.items.some((h) =>
+    h.resources.some((r) => r.available != null && normalizeSource(r.source) === 'demo'),
+  )
+  const searching = query.trim().length > 0
+  const showTownPicker = geo === 'denied' || geo === 'unavailable' || !origin
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* ── Skip link (accessibility) ──────────────────────────────────────── */}
       <a
         href="#results"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-cyan-700 focus:text-white focus:rounded-lg"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-cyan-700 focus:text-white focus:rounded"
       >
         Skip to results
       </a>
 
-      {/* ── Offline / error banner ─────────────────────────────────────────── */}
-      {(offline || error) && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-red-50 border-b border-red-300 text-red-800 text-sm px-4 py-3 flex items-center gap-2"
-        >
-          <span aria-hidden="true">⚠️</span>
-          <span>
-            {offline
-              ? 'You are offline — data may be outdated. Reconnect to see live availability.'
-              : `Could not load data: ${error}`}
-          </span>
+      {!online && (
+        <div role="status" className="bg-amber-50 border-b border-amber-300 text-amber-900 text-sm px-4 py-3">
+          You are offline. Hospital data shown may be out of date. In an emergency call 112.
         </div>
       )}
-
-      {/* ── Demo data banner ───────────────────────────────────────────────── */}
-      {hasDemoData && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="bg-amber-50 border-b border-amber-300 text-amber-800 text-sm px-4 py-3 flex items-center gap-2"
-        >
-          <span aria-hidden="true">ℹ️</span>
-          <span>Demo data — not real availability. Contact the hospital to confirm.</span>
-        </div>
-      )}
-
-      {/* ── Geolocation error notice ────────────────────────────────────────── */}
-      {geoError && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="bg-blue-50 border-b border-blue-200 text-blue-800 text-sm px-4 py-3"
-        >
-          {geoError}
+      {online && live === 'down' && (
+        <div role="status" className="bg-amber-50 border-b border-amber-300 text-amber-900 text-sm px-4 py-3">
+          Live updates are paused. Numbers refresh when you reopen this page.
         </div>
       )}
 
       <main className="max-w-xl mx-auto px-4 pb-16">
-        {/* ── Header ──────────────────────────────────────────────────────── */}
-        <header className="pt-6 pb-4 flex items-start justify-between gap-4">
+        <header className="pt-6 pb-3 flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 leading-tight">
-              CareRoute Tumakuru
-            </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Real-time hospital bed availability
-            </p>
+            <h1 className="text-2xl font-bold text-slate-900 leading-tight">CareRoute</h1>
+            <p className="text-sm text-slate-600 mt-0.5">Hospital beds in Tumakuru, as reported by hospitals</p>
           </div>
           <a
             href="tel:112"
-            aria-label="Emergency: Call 112"
-            className="flex-shrink-0 inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl focus-visible:outline-2 focus-visible:outline-red-700 focus-visible:outline-offset-2 transition-colors"
+            className="flex-shrink-0 inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+            aria-label="Call emergency number 112"
           >
-            🚨 Emergency? Call 112
+            🚨 Call 112
           </a>
         </header>
 
-        {/* ── Location section ─────────────────────────────────────────────── */}
-        <section aria-label="Find hospitals near you" className="mb-5">
+        <p className="mb-4 text-sm text-slate-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+          <strong>In an emergency, call 112 first.</strong> Bed numbers are reported by hospitals and can be wrong or
+          old. <strong>Always phone the hospital before travelling.</strong> CareRoute is information only.
+        </p>
+
+        <section aria-label="Find hospitals near you" className="mb-4">
           <button
-            onClick={requestLocation}
-            disabled={geoLoading}
-            aria-label="Find hospitals near my current location"
-            className="w-full min-h-14 text-base font-bold text-white bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 rounded-2xl focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 transition-colors flex items-center justify-center gap-2"
+            type="button"
+            onClick={useMyLocation}
+            disabled={geo === 'locating'}
+            className="w-full min-h-14 text-base font-bold text-white bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
           >
-            {geoLoading ? 'Detecting location...' : '📍 Find hospitals near me'}
+            {geo === 'locating' ? 'Finding your location…' : origin && originLabel === 'your current location' ? '📍 Update my location' : '📍 Find hospitals near me'}
           </button>
 
-          {/* Fallback button */}
-          {!userCoords && !geoLoading && (
-            <button
-              onClick={useFallback}
-              aria-label="Use Tumakuru city centre as your location"
-              className="mt-2 w-full min-h-12 text-sm font-medium text-cyan-700 bg-white border border-cyan-200 hover:bg-cyan-50 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 transition-colors"
-            >
-              Use Tumakuru city centre instead
-            </button>
+          {(geo === 'denied' || geo === 'unavailable') && (
+            <p role="alert" className="mt-2 text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+              {geo === 'denied'
+                ? 'Location permission is off, so distances need a town. Pick the nearest one below.'
+                : 'Your location could not be found. Pick the nearest town below.'}
+            </p>
           )}
 
-          {/* Active location label */}
-          {locationLabel && (
-            <p className="mt-2 text-xs text-center text-slate-400" aria-live="polite">
-              Showing distance from: <span className="font-medium text-slate-600">{locationLabel}</span>
+          {showTownPicker && (
+            <div className="mt-2">
+              <label htmlFor="town" className="block text-sm font-medium text-slate-700 mb-1">
+                Or choose your town
+              </label>
+              <select
+                id="town"
+                value=""
+                onChange={(e) => chooseTown(e.target.value)}
+                className="w-full min-h-12 px-3 text-base bg-white border border-slate-300 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700"
+              >
+                <option value="" disabled>
+                  Select a town…
+                </option>
+                {TOWNS.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {origin && (
+            <p className="mt-2 text-xs text-center text-slate-500" aria-live="polite">
+              Distances from: <span className="font-medium text-slate-700">{originLabel}</span>
+              {originLabel !== 'your current location' && (
+                <button type="button" onClick={() => { setOrigin(null); setOriginLabel('') }} className="ml-2 underline text-cyan-800">
+                  change
+                </button>
+              )}
             </p>
           )}
         </section>
 
-        {/* ── Filter chips ─────────────────────────────────────────────────── */}
-        <section aria-label="Filter by bed category" className="mb-5">
-          <div
-            role="group"
-            aria-label="Bed category filters"
-            className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1"
-          >
-            {FILTER_CHIPS.map((chip) => {
-              const isActive = chip === activeFilter
-              return (
-                <button
-                  key={chip}
-                  onClick={() => setActiveFilter(chip)}
-                  aria-pressed={isActive}
-                  aria-label={`Filter: ${chip}`}
-                  className={`flex-shrink-0 min-h-10 px-4 text-sm font-semibold rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-cyan-700 focus-visible:outline-offset-2 ${
-                    isActive
-                      ? 'bg-cyan-700 text-white border-cyan-700'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  {chip}
-                </button>
-              )
-            })}
+        <section aria-label="Search and filter" className="mb-4 flex flex-col gap-3">
+          <div>
+            <label htmlFor="q" className="block text-sm font-medium text-slate-700 mb-1">
+              Search hospital by name
+            </label>
+            <input
+              id="q"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="e.g. Charaka"
+              autoComplete="off"
+              className="w-full min-h-12 px-3 text-base bg-white border border-slate-300 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700"
+            />
+          </div>
+
+          <div>
+            <p id="chips-label" className="text-sm font-medium text-slate-700 mb-1">
+              Show hospitals with beds free in
+            </p>
+            <div role="group" aria-labelledby="chips-label" className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+              {FILTER_CHIPS.map((chip) => {
+                const active = category === chip
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => { setCategory(chip); setMinRadiusIdx(0) }}
+                    className={`flex-shrink-0 min-h-10 px-4 text-sm font-semibold rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-cyan-700 ${
+                      active ? 'bg-cyan-700 text-white border-cyan-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </section>
 
-        {/* ── Results ──────────────────────────────────────────────────────── */}
-        <section id="results" aria-label="Hospital list" aria-live="polite">
-          {/* Loading */}
-          {loading && (
-            <p className="text-slate-500 text-sm py-6 text-center">
-              Loading hospitals...
-            </p>
-          )}
+        <section id="results" aria-label="Hospitals" aria-live="polite">
+          {loading ? (
+            <p className="text-slate-600 text-sm py-6 text-center">Loading hospitals…</p>
+          ) : loadError ? (
+            <div role="alert" className="bg-red-50 border border-red-300 text-red-900 rounded-xl px-4 py-3 text-sm">
+              <p>{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void load(false)}
+                className="mt-2 min-h-10 px-4 font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            <>
+              {origin && !searching && result.expandedFromKm != null && result.radiusKm != null && (
+                <p className="mb-3 text-sm text-blue-900 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2">
+                  Nothing within {result.expandedFromKm} km, so showing hospitals within {result.radiusKm} km.
+                </p>
+              )}
+              {origin && !searching && result.radiusKm != null && result.expandedFromKm == null && (
+                <p className="mb-3 text-xs text-slate-500">Showing hospitals within {result.radiusKm} km, nearest first.</p>
+              )}
+              {!origin && !searching && hospitals.length > 0 && (
+                <p className="mb-3 text-sm text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                  Choose your location above to sort by distance.
+                </p>
+              )}
+              {anyDemoVisible && (
+                <p className="mb-3 text-sm text-slate-800 bg-slate-100 border border-slate-300 rounded-xl px-3 py-2">
+                  Some numbers below are <strong>demonstration data</strong>, not real hospital reports.
+                </p>
+              )}
 
-          {/* Empty state */}
-          {!loading && !error && hospitals.length === 0 && (
-            <p className="text-slate-400 text-sm py-6 text-center italic">
-              {activeFilter === 'All'
-                ? 'No hospitals found.'
-                : `No hospitals with "${activeFilter}" beds in the data.`}
-            </p>
-          )}
+              {result.items.length > 0 ? (
+                <ul className="flex flex-col gap-4" aria-label="Hospitals">
+                  {result.items.map((h) => (
+                    <HospitalCard key={h.id} hospital={h} category={category} now={now} />
+                  ))}
+                </ul>
+              ) : (
+                <div className="text-center py-6 px-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-xl">
+                  {hospitals.length === 0 ? (
+                    <p>No hospitals are listed yet.</p>
+                  ) : searching ? (
+                    <p>No hospital matches “{query.trim()}”.</p>
+                  ) : result.nothingInRange ? (
+                    <p>
+                      No {category === 'All' ? '' : `${category} beds reported free at any `}listed hospital within {RADII_KM[RADII_KM.length - 1]} km.
+                    </p>
+                  ) : (
+                    <p>No hospital has {category === 'All' ? 'data' : `${category} beds reported free`} right now.</p>
+                  )}
+                  <p className="mt-2 font-semibold">
+                    Need help now?{' '}
+                    <a href="tel:112" className="text-red-700 underline">
+                      Call 112
+                    </a>
+                  </p>
+                </div>
+              )}
 
-          {/* Hospital cards */}
-          {!loading && hospitals.length > 0 && (
-            <ul className="flex flex-col gap-4" aria-label="Hospitals near you">
-              {hospitals.map((h) => (
-                <HospitalCard key={h.id} hospital={h} />
-              ))}
-            </ul>
+              {result.hiddenNoBeds > 0 && category !== 'All' && (
+                <p className="mt-3 text-xs text-slate-500">
+                  {result.hiddenNoBeds} hospital{result.hiddenNoBeds > 1 ? 's' : ''} hidden: no {category} beds reported free. Choose “All” to see them.
+                </p>
+              )}
+
+              {origin && !searching && result.nextRadiusKm != null && (
+                <button
+                  type="button"
+                  onClick={() => setMinRadiusIdx(RADII_KM.findIndex((r) => r === result.nextRadiusKm))}
+                  className="mt-4 w-full min-h-12 text-sm font-semibold text-cyan-800 bg-white border border-cyan-300 hover:bg-cyan-50 rounded-xl"
+                >
+                  Search wider (up to {result.nextRadiusKm} km)
+                </button>
+              )}
+            </>
           )}
         </section>
 
-        {/* ── Legend ───────────────────────────────────────────────────────── */}
-        {!loading && hospitals.length > 0 && (
-          <footer className="mt-8 pt-4 border-t border-slate-200">
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
-              Data sources
-            </p>
-            <ul className="flex flex-col gap-1 text-xs text-slate-600">
-              <li className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-slate-300 flex-shrink-0" aria-hidden="true" />
-                Grey badge = Demo data (not real availability)
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-cyan-400 flex-shrink-0" aria-hidden="true" />
-                Blue badge = Reported by hospital staff
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0" aria-hidden="true" />
-                Green badge = Confirmed by phone call
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-amber-300 flex-shrink-0" aria-hidden="true" />
-                Greyed-out row = Data over 2 hours old — call to confirm
-              </li>
-            </ul>
-            <p className="mt-3 text-xs text-slate-400">
-              Availability is reported by hospitals and may change. Always call ahead to confirm a bed.
-            </p>
-          </footer>
-        )}
+        <footer className="mt-8 pt-4 border-t border-slate-200">
+          <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">What the labels mean</p>
+          <ul className="flex flex-col gap-1 text-xs text-slate-700">
+            <li><strong>Reported by hospital</strong> – staff entered these numbers; not checked by us.</li>
+            <li><strong>Independently confirmed</strong> – checked by the CareRoute team (for example by phone).</li>
+            <li><strong>Possibly out of date</strong> – not updated for over {STALE_MINUTES / 60} hours.</li>
+            <li><strong>Demo data</strong> – placeholder numbers, not real.</li>
+            <li><strong>Not reported</strong> – the hospital has not shared this number.</li>
+          </ul>
+          <p className="mt-3 text-xs text-slate-500">
+            Your location stays on your device. Distances are straight-line, not road distance.
+          </p>
+        </footer>
       </main>
     </div>
   )
 }
-
-
-

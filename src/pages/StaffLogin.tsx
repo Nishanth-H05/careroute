@@ -1,4 +1,4 @@
-// Staff login page — email + password form using Supabase Auth; no signup option (SPEC rule 4)
+// Staff login page – email + password form using Supabase Auth; no signup option (SPEC rule 4)
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -79,7 +79,7 @@ export default function StaffLogin() {
           disabled={loading}
           className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg px-4 py-2 text-sm transition-colors"
         >
-          {loading ? 'Signing in...' : 'Sign in'}
+          {loading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
     </main>
