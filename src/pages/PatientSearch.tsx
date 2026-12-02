@@ -146,7 +146,11 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
             🧭 Directions
           </a>
         </div>
-        {hospital.phone && <p className="text-xs text-slate-500 mt-1.5">{hospital.phone}</p>}
+        {hospital.phone && (
+          <p className="text-xs text-slate-500 mt-1.5">
+            {hospital.phone} · <span className="text-slate-500">Number from public directories - please confirm with the hospital</span>
+          </p>
+        )}
       </div>
 
       <div className="px-3 py-2">

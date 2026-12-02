@@ -1,0 +1,6 @@
+name,address,phone,type,bucket,sources,google_hours_note,lat,lng,coord_method,coord_confidence,notes
+Vasan Eye Care Hospital,"78/1/10, 14th Cross, Dr. Radhakrishna Road, S.S. Puram, Tumakuru 572102",+91 816 225 5668,Eye,EXCLUDED,List A (High),,,,,,Excluded: Eye hospital.
+Mookambika Modi Eye Hospital,"3rd Main, Shankarapuram, behind Doddamane Nursing Home, B.H. Road, Tumakuru 572102",+91 816 225 4400,Eye,EXCLUDED,List A (High),,,,,,Excluded: Eye hospital.
+Nayanadhama Eye Hospital,"Sai Leela, near SIT College, B.H. Road, Batawadi, Tumakuru 572103",+91 98443 47332,Eye,EXCLUDED,List A (High),,,,,,Excluded: Eye hospital.
+Akshara Eye Foundation,"No. 4, behind New Extension Police Station, Park Road, S.S. Puram, Tumakuru 572101",+91 816 227 0469,Eye,EXCLUDED,List A (High) + List B (541 rev),closes 7 PM,,,,,Excluded: Eye hospital.
+Ganadhal ENT and Dental Hospital,"3rd Cross, Tumakuru",+91 98809 11331,ENT/Dental,EXCLUDED,List B (428 rev),closes 8 PM,,,,,Excluded: ENT & Dental hospital.

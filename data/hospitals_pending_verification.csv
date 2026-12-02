@@ -1,0 +1,21 @@
+name,address,phone,type,bucket,sources,google_hours_note,lat,lng,coord_method,coord_confidence,notes
+Siddaganga Medical College & Research Institute Hospital,"B.H. Road, S.S. Puram, Tumakuru 572102",+91 816 260 2222,Private,PENDING,List A (High) + List B (1434 rev),G24,,,,Unplaced,OSM only returned a bus stop; needs manual coordinates via Admin Add Hospital.
+Aditi Multi-Speciality Hospital,"80 Feet Road, Sira Gate, Avalipalya, Tumakuru 572106",+91 82771 23000,Private,PENDING,List A (High) + List B (879 rev),G24,,,,Unplaced,No confident OSM Nominatim match; needs manual placement.
+Sachi Kidney & Multi-Speciality Hospital,"S Mall, near Sira Gate, Tumakuru 572106",+91 88844 42161,Private,PENDING,List A (High) + List B (171 rev),G24,,,,Unplaced,No confident OSM Nominatim match; needs manual placement.
+Adarsha Hospital,"Near Mahatma Gandhi Stadium, Sharadadevi Nagar, Tumakuru 572103",+91 816 225 6000,Private,PENDING,List A (High),,,,,Unplaced,"OSM returned ""Adarsha Nursung Home, BH Road, Kyatasandra"" (clinic, street mismatch with MG Stadium); needs manual check."
+"Government Hospital, Kodlapura","Kodlapura, Shanti Nagar, Tumakuru 572102",,Govt,PENDING,List A (High - NIC),,,,,Unplaced,"OSM matched Kodlapura village in Madhugiri taluk, not Shanti Nagar Tumakuru 572102; needs manual placement."
+Ganga Hospital,"Vasavi Nagar, Sira Rd, Tumakuru",+91 91089 44011,Private,PENDING,List B (574 rev),G24,,,,Unplaced,No OSM Nominatim match; needs manual placement.
+Raksha Ortho and Trauma Hospital,"DDPI Office (old), Dr Radhakrishnan Rd, below Upparahalli Main Road, Tumakuru",+91 72041 36631,Private,PENDING,List B (1799 rev),G24,,,,Unplaced,No OSM Nominatim match; needs manual placement.
+Aadhya Hospital,"2nd Floor, Siddashree Complex, 364/A, B.H. Road, Tumakuru",,Private,PENDING,List B (74 rev),G24,,,,Unplaced,No OSM Nominatim match; needs manual placement.
+Suraksha Hospital,"Third cross, SIT Main Road, behind SBI Branch APMC Batawadi, Tumakuru",,Private,PENDING,List B (96 rev),G24,,,,Unplaced,No OSM Nominatim match; needs manual placement.
+Dr.K.Narasimaiah Hospital,"4th Main Rd, near Police Station, Tumakuru",+91 816 227 3211,Private,PENDING,List B (31 rev),G24,,,,Unplaced,No OSM Nominatim match; needs manual placement.
+M.C. Hospital,"1st A Cross, S.S. Puram, near railway gate underpass, Tumakuru 572102",,Private,PENDING,List A (Medium) + List B (75 rev),"""open now""",,,,Unplaced,No OSM Nominatim match; needs manual placement.
+Sri Venkateshwara Hospital,"Vinayaka Nagar Road, near Caltex Circle, Mandipet, Tumakuru 572101",+91 98805 04354,Private,PENDING,List A (Medium),,,,,Unplaced,"Medium in A, absent from B; OSM only matched Bengaluru."
+Doddamane Hospital,"Shankarpura, B.H. Road, Tumakuru 572102",,Private,PENDING,List A (Medium),,,,,Unplaced,"Medium in A, absent from B; no OSM match."
+Akshay Hospital,"2nd Cross, Ashoka Nagar, Tumakuru 572102",,Private,PENDING,List A (Medium),,13.335375,77.117896,"OSM Nominatim (Akshay Hospital, Ashokanagara)",Medium,Medium confidence in List A and absent from List B -> PENDING.
+Bapuji Nursing Home,"S.S. Puram, Tumakuru",,Private,PENDING,List A (Medium),,13.333512,77.110048,OSM Nominatim (Bapuji Nursing Home),Medium,Medium confidence in List A and absent from List B -> PENDING.
+Hemavathi Orthopaedic & Trauma Centre,"Dr. Radhakrishna Road, S.S. Puram, Tumakuru",,Private,PENDING,List A (Medium),,13.335752,77.108915,"OSM Nominatim (Hemavathi Hospital, Tumakuru)",Medium,Medium confidence in List A and absent from List B -> PENDING.
+Lalitha Hospital,"Vinayaka Nagar 1st cross, Tumakuru",+91 816 225 7684,Private,PENDING,List B (7 rev),G24,13.340405,77.097002,Pre-computed from Google listing,Low (<20 reviews),Only 7 Google reviews -> PENDING.
+Bluemed Hospital,"7th Main, 1st Cross Rd, opposite Golden Palace, Tumakuru",+91 73385 64073,Private,PENDING,List B (9 rev),"""open now""",,,,Low (<20 reviews),Only 9 Google reviews -> PENDING.
+S M S Hospital,,,Private,PENDING,List B (51 rev),G24,,,,Unplaced,No address and no coordinates -> PENDING.
+Pavana Hospital,,+91 87627 01000,Private,PENDING,List B (101 rev),G24,,,,Unplaced,No address and no coordinates -> PENDING.

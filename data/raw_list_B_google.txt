@@ -1,0 +1,29 @@
+Vinayaka Hospital Tumkur | 1st Main Rd, opp. Tumkur University | 0816 225 4231 | G24 | 2948
+Kasturba Hospital - Tumkur | SS Puram Main Rd | 0816 402 1011 | G24 | 1408
+Ganga Hospital Tumkur | Vasavi Nagar, Sira Rd | 091089 44011 | G24 | 574
+Aruna Hospital - Tumkur | Dr Radhakrishnan Rd | 0816 227 6408 | G24 | 569
+S M S Hospital | (no address) | - | G24 | 51
+M C Hospital | 1st A Cross SS Puram, railway gate underpass, near old | - | "open now" | 75
+Siddaganga Medical College & Research Institute | Sri Shivajikumar Swamiji Clinic, Bangalore-Honnavar Hwy, opposite Axis Bank | 0816 260 2222 | G24 | 1434
+Charaka Multi Speciality Hospital | Sri Shivakumar Swamiji Circle, Bangalore-Honnavar Hwy | 098455 88925 | G24 | 30
+Aditi Multi-Speciality Hospital | Avalipalya, 80ft Road | 082771 23000 | G24 | 879
+Aadhya hospital | 2nd Floor, Siddashree Complex, 364/A, B.H. Road | - | G24 | 74
+Sachi Kidney & Multi-Speciality Hospital | S Mall, Besides | 088844 42161 | G24 | 171
+Raksha Ortho and Trauma Hospital | DDPI Office (old), Dr Radhakrishnan Rd, below Upparahalli Main Road | 072041 36631 | G24 | 1799
+Bharathi Hospital - Piles, Fissure & Fistula Treatment | Opp NEPS, 2nd Cross, Bengaluru-Honnavar Road, Shankarapura | 0816 225 4438 | G24 | 206   [SPECIALTY]
+Expert Hospital & Haya Scanning Centre | Opposite District Hospital, next to Indian Overseas Bank, 3rd Main Gandhinagar, Bangalore-Honnavar Hwy | 0816 225 5400 | G24 | 58
+Shridevi Hospital | M G Road, 1st Cross Rd | 096063 53182 | G24 | 96
+Suraksha Hospital | Third cross, SIT Main Road, behind SBI Branch APMC Batawadi | - | G24 | 96
+Jayashree Hospital | K R Extension, 1st Cross Barline | 097414 96848 | hours not shown | 292   [listed as Gastroenterologist]
+THS Super speciality hospital | 805/8, Bangalore-Honnavar Hwy | 063643 44024 | hours not shown | 31
+Pragathi Hospital | Plus Code 84M5+4V9 | 0816 227 3434 | G24 | 240
+Pavana Hospital | (no address) | 087627 01000 | G24 | 101
+Thammaiah Hospital | Plus Code 84V9+2QR, Stadium Road | 0816 227 3420 | G24 | 32
+Sri Manjunatha Hospital | Shettihalli Main Rd | 0816 229 2102 | G24 | 75
+District Hospital, Tumakuru | Plus Code 84Q2+X2R | - | shown "Closed, opens 9:30 AM" (this is clinic hours, not emergency info) | 179
+Dr.K.Narasimaiah Hospital | 4th Main Rd, near Police Station | 0816 227 3211 | G24 | 31
+Ganadhal ENT and Dental Hospital | 3rd Cross | 098809 11331 | closes 8 PM | 428   [ENT/DENTAL - EXCLUDE]
+Lalitha Hospital, Vinayaka Nagar 1st cross | coordinates 13.340405, 77.097002 | 0816 225 7684 | G24 | 7
+Bluemed Hospital | 7th Main, 1st Cross Rd, opposite Golden Palace | 073385 64073 | "open now" | 9
+Akshara Eye Foundation | Behind NEPS, off BH road, Park Rd | 0816 227 0469 | closes 7 PM | 541   [EYE - EXCLUDE]
+Mahesh Orthopaedic and Trauma centre | 3rd cross K R extension, Sri Chamundeshwari temple road | 0816 227 0868 | closes 8:30 PM | 93
