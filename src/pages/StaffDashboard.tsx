@@ -398,7 +398,8 @@ function DashboardContent() {
 
       {profileError && (
         <p role="alert" className="text-red-200 text-sm bg-red-950/50 border border-red-700 rounded-xl px-4 py-3 w-full">
-          {profileError}
+          {profileError}{' '}
+          <a href="/admin" className="underline font-semibold">Administrator? Open admin dashboard</a>
         </p>
       )}
       {loading && <p className="text-slate-400 text-sm">Loading bed counts…</p>}

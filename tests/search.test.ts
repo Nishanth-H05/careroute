@@ -98,3 +98,34 @@ test('freshness and source labels', () => {
   assert.equal(normalizeSource('hospital'), 'unknown')        // old code's wrong value is no longer mistaken for real data
   assert.equal(normalizeSource(null), 'unknown')
 })
+
+// ── admin overview ─────────────────────────────────────────────────────────────
+import { buildOverview, validateHospitalForm } from '../src/lib/adminStats.ts'
+
+test('admin overview: status, bed totals exclude demo data, unreported and no-staff counted', () => {
+  const old = new Date(Date.now() - 5 * 3600_000).toISOString()
+  const hs = [H('a', 'A', 13.3, 77.1), H('b', 'B', 13.3, 77.1), H('c', 'C', 13.3, 77.1), H('d', 'D', 13.3, 77.1)]
+  const rs: Resource[] = [
+    R('a', 'ICU', 2),                                                            // fresh, real
+    { ...R('b', 'ICU', 4), updated_at: old },                                   // stale, real
+    { ...R('c', 'ICU', 9), source: 'demo' },                                    // demo only
+    R('d', 'ICU', null),                                                        // unreported
+  ]
+  const o = buildOverview(hs, rs, ['a'])
+  assert.deepEqual(o.counts, { reporting: 1, stale: 1, demo_only: 1, unreported: 1 })
+  assert.equal(o.totalHospitals, 4)
+  assert.equal(o.noStaff, 3)
+  const icu = o.beds.find((b) => b.category === 'ICU')!
+  assert.equal(icu.available, 6)                                                // 2 + 4, demo 9 excluded
+  assert.equal(icu.total, 20)
+})
+
+test('hospital form validation rejects bad input', () => {
+  const ok = { name: 'Test', address: 'x', phone: '+91 98455 88925', lat: '13.3379', lng: '77.1173' }
+  assert.equal(validateHospitalForm(ok).ok, true)
+  assert.equal(validateHospitalForm({ ...ok, name: ' ' }).ok, false)
+  assert.equal(validateHospitalForm({ ...ok, lat: '77.1', lng: '13.3' }).ok, false)   // swapped
+  assert.equal(validateHospitalForm({ ...ok, lat: 'abc' }).ok, false)
+  assert.equal(validateHospitalForm({ ...ok, phone: 'call me' }).ok, false)
+  assert.equal(validateHospitalForm({ ...ok, phone: '' }).ok, true)
+})
