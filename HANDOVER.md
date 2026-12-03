@@ -18,7 +18,9 @@ No destructive SQL without the owner's approval. Never weaken RLS. No fake data/
 
 ## Done in code (local build OK: tsc + vite build + 13 unit tests via `npx tsx --test tests/search.test.ts`)
 - Patient page: correct columns, name search, 5→10→20→50 km expansion, directions/call links, manual town picker, realtime-safe filter (derived state), error ≠ empty.
-- Staff dashboard: DB-generated timestamps, success judged by returned row (RLS-blocked write = error), atomic "Counts are still correct", strict validation, add missing bed category, expired-session handling.
+- Staff dashboard: DB-generated timestamps, success judged by returned row (RLS-blocked write = error), **conditional-update concurrency protection** (`.eq('updated_at', resource.updated_at).eq('total', resource.total)` with `classifyZeroRowRefresh` / `classifyConstraintFailureRefresh` in `src/lib/staffValidation.ts` so concurrent edits never silently overwrite), strict validation, add missing bed category, expired-session handling. **The `"Counts are still correct"` bulk-confirm button was intentionally removed** because a bulk timestamp refresh could make stale counts look fresh without staff actually re-verifying each category.
+- Freshness rules (`src/lib/search.ts`): `STALE_MINUTES = 120`. `getFreshness(updated_at, now)` classifies timestamps as `'fresh'` ($\le 120$ min), `'stale'` ($> 120$ min), or `'unknown'` (missing/invalid/future). Category filtering (`General`, `Semi-special`, `Special`, `ICU`) only matches rows with `source !== 'demo'`, `available > 0`, and `freshness === 'fresh'`.
+- Patient page (`/`): separates `Service capability: Not confirmed` from bed availability (`Not reported – call to ask`), disables category chips when no real reports exist, includes both coordinate `Directions` and `Open in Maps (by name)` links, and lazy-loads `/staff`, `/staff/dashboard`, and `/admin` in `App.tsx`.
 - Admin dashboard `/admin` (`src/pages/AdminDashboard.tsx`): overview + add/edit hospitals. It needs the migration below; without it the page says "Admin access has not been set up".
 - Fixed text corruption (UTF-8 double-encoding + BOM) in 3 files.
 
