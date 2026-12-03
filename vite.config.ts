@@ -28,8 +28,8 @@ export default defineConfig({
         name: 'CareRoute – Tumakuru Hospital Availability',
         short_name: 'CareRoute',
         description: 'Real-time hospital bed availability for Tumakuru',
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        theme_color: '#0e7490',
+        background_color: '#f8fafc',
         display: 'standalone',
         icons: [
           { src: '/pwa-192.png', sizes: '192x192', type: 'image/png' },
