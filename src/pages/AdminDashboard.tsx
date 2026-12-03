@@ -125,8 +125,8 @@ function AdminContent() {
           <p className="text-slate-400 text-sm">Network overview. Demo data is excluded from bed totals.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => void load()} className="min-h-11 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Refresh</button>
-          <button onClick={async () => { await supabase.auth.signOut(); navigate('/staff', { replace: true }) }} className="min-h-11 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Logout</button>
+          <button onClick={() => void load()} className="min-h-12 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Refresh</button>
+          <button onClick={async () => { await supabase.auth.signOut(); navigate('/staff', { replace: true }) }} className="min-h-12 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Logout</button>
         </div>
       </div>
 
@@ -169,7 +169,7 @@ function AdminContent() {
               </div>
               <div className="flex items-center gap-2">
                 <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${STATUS_LABEL[status].cls}`}>{STATUS_LABEL[status].text}</span>
-                <button onClick={() => startEdit(h)} className="min-h-10 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Edit</button>
+                <button onClick={() => startEdit(h)} className="min-h-12 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Edit</button>
               </div>
             </li>))}
           {hospitals.length === 0 && !loadError && <li className="text-slate-400 text-sm">No hospitals yet.</li>}

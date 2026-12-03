@@ -129,7 +129,7 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
         </p>
       )}
       {justSaved && !error && (
-        <p role="status" className="text-emerald-300 text-sm font-semibold">
+        <p role="status" className="text-emerald-200 text-sm font-semibold bg-emerald-950/60 border border-emerald-700 rounded-lg px-4 py-2">
           ✓ Saved – patients can see this now
         </p>
       )}
@@ -140,7 +140,7 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
             aria-label={`Decrease ${resource.category}`}
             disabled={isSaving || (resource.available ?? 0) <= 0}
             onClick={() => onSetCount(resource, (resource.available ?? 0) - 1)}
-            className="flex-1 min-h-14 h-14 sm:h-16 text-3xl font-bold rounded-2xl bg-slate-700 hover:bg-slate-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors active:scale-95"
+            className="flex-1 min-h-16 h-16 sm:h-20 text-4xl font-bold rounded-2xl bg-slate-700 hover:bg-slate-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors active:scale-95"
           >
             −
           </button>
@@ -148,7 +148,7 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
             aria-label={`Increase ${resource.category}`}
             disabled={isSaving || (resource.available ?? 0) >= resource.total}
             onClick={() => onSetCount(resource, (resource.available ?? 0) + 1)}
-            className="flex-1 min-h-14 h-14 sm:h-16 text-3xl font-bold rounded-2xl bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors active:scale-95"
+            className="flex-1 min-h-16 h-16 sm:h-20 text-4xl font-bold rounded-2xl bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors active:scale-95"
           >
             +
           </button>
