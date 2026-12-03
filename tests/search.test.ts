@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  searchHospitals, applyResourceChange, haversineKm, isStale, normalizeSource,
+  searchHospitals, applyResourceChange, haversineKm, isStale, normalizeSource, hasRealReports,
+  getFreshness, formatRelativeTime, getServiceCapabilityStatus, UNCONFIRMED_CAPABILITY_LABEL, STALE_MINUTES,
   type Hospital, type Resource,
 } from '../src/lib/search.ts'
 
@@ -63,6 +64,91 @@ test('category filter keeps only hospitals with beds > 0 and counts the hidden o
 test('unreported (null) is never treated as available', () => {
   const r = searchHospitals({ hospitals: [near], resources: [R('a', 'General', null)], origin, category: 'General', query: '', minRadiusIdx: 0 })
   assert.equal(r.items.length, 0)
+})
+
+test('category filter excludes demo beds while allowing hospital_reported, hospital_confirmed, and unknown > 0', () => {
+  const hs = [
+    H('demo-h', 'Demo Hospital', 13.338, 77.117),
+    H('rep-h', 'Reported Hospital', 13.338, 77.117),
+    H('conf-h', 'Confirmed Hospital', 13.338, 77.117),
+    H('unk-h', 'Unknown Source Hospital', 13.338, 77.117),
+    H('zero-h', 'Zero Hospital', 13.338, 77.117),
+    H('null-h', 'Null Hospital', 13.338, 77.117),
+  ]
+  const rs: Resource[] = [
+    { ...R('demo-h', 'ICU', 5), source: 'demo' },
+    { ...R('rep-h', 'ICU', 2), source: 'hospital_reported' },
+    { ...R('conf-h', 'ICU', 1), source: 'hospital_confirmed' },
+    { ...R('unk-h', 'ICU', 3), source: null },
+    { ...R('zero-h', 'ICU', 0), source: 'hospital_confirmed' },
+    { ...R('null-h', 'ICU', null), source: 'hospital_reported' },
+  ]
+  const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0 })
+  assert.deepEqual(filtered.items.map((h) => h.id), ['conf-h', 'rep-h', 'unk-h'])
+  assert.equal(filtered.hiddenNoBeds, 3)
+
+  const all = searchHospitals({ hospitals: [hs[0]], resources: [rs[0]], origin, category: 'All', query: '', minRadiusIdx: 0 })
+  assert.deepEqual(all.items.map((h) => h.id), ['demo-h'])
+})
+
+test('hasRealReports excludes demo, includes reported/confirmed/unknown/null, and does not require available != null', () => {
+  assert.equal(hasRealReports([]), false)
+  assert.equal(hasRealReports([{ ...R('a', 'ICU', 5), source: 'demo' }]), false)
+  assert.equal(hasRealReports([{ ...R('a', 'ICU', null), source: 'hospital_reported' }]), true)
+  assert.equal(hasRealReports([{ ...R('a', 'ICU', null), source: 'hospital_confirmed' }]), true)
+  assert.equal(hasRealReports([{ ...R('a', 'ICU', null), source: null }]), true)
+  assert.equal(hasRealReports([{ ...R('a', 'ICU', 0), source: 'unknown' }]), true)
+})
+
+test('stale bed availability handling in category filter and All view', () => {
+  assert.equal(STALE_MINUTES, 120)
+  const now = Date.now()
+  const freshAt = new Date(now - 30 * 60_000).toISOString()
+  const staleAt = new Date(now - 121 * 60_000).toISOString()
+
+  const hs = [
+    H('fresh-rep', 'Fresh Reported', 13.338, 77.117),
+    H('stale-rep', 'Stale Reported', 13.338, 77.117),
+    H('fresh-zero', 'Fresh Zero', 13.338, 77.117),
+    H('stale-zero', 'Stale Zero', 13.338, 77.117),
+    H('demo-h', 'Demo Hospital', 13.338, 77.117),
+    H('unk-fresh', 'Unknown Fresh', 13.338, 77.117),
+    H('null-avail', 'Null Avail', 13.338, 77.117),
+  ]
+  const rs: Resource[] = [
+    { ...R('fresh-rep', 'ICU', 3), source: 'hospital_reported', updated_at: freshAt },
+    { ...R('stale-rep', 'ICU', 5), source: 'hospital_reported', updated_at: staleAt },
+    { ...R('fresh-zero', 'ICU', 0), source: 'hospital_reported', updated_at: freshAt },
+    { ...R('stale-zero', 'ICU', 0), source: 'hospital_reported', updated_at: staleAt },
+    { ...R('demo-h', 'ICU', 4), source: 'demo', updated_at: freshAt },
+    { ...R('unk-fresh', 'ICU', 2), source: null, updated_at: freshAt },
+    { ...R('null-avail', 'ICU', null), source: 'hospital_reported', updated_at: freshAt },
+  ]
+
+  // Category filtering excludes stale, zero, demo, and null availability
+  const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(filtered.items.map((h) => h.id), ['fresh-rep', 'unk-fresh'])
+  assert.equal(filtered.hiddenNoBeds, 5)
+
+  // "All" view still shows stale reports (with their resources and timestamps intact)
+  const all = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'All', query: '', minRadiusIdx: 0, now })
+  assert.equal(all.items.length, 7)
+  const staleItem = all.items.find((h) => h.id === 'stale-rep')!
+  assert.equal(staleItem.resources[0].available, 5)
+  assert.equal(staleItem.resources[0].updated_at, staleAt)
+  assert.equal(isStale(staleItem.resources[0].updated_at, now), true)
+})
+
+test('service capability is always Not confirmed regardless of hospital name, verified flag, or bed records', () => {
+  const verifiedEmergency: Hospital = { ...H('v1', 'City Emergency ICU Maternity Trauma Hospital', 13.338, 77.117), verified: true }
+  const unverified: Hospital = { ...H('u1', 'Clinic', 13.338, 77.117), verified: false }
+  assert.equal(getServiceCapabilityStatus(verifiedEmergency), 'Not confirmed')
+  assert.equal(getServiceCapabilityStatus(unverified), UNCONFIRMED_CAPABILITY_LABEL)
+
+  // hospitals.verified does not grant bed availability in category filtering
+  const r = searchHospitals({ hospitals: [verifiedEmergency], resources: [], origin, category: 'ICU', query: '', minRadiusIdx: 0 })
+  assert.equal(r.items.length, 0)
+  assert.equal(r.nothingInRange, true)
 })
 
 test('name search ignores distance and matches address too', () => {
@@ -128,4 +214,119 @@ test('hospital form validation rejects bad input', () => {
   assert.equal(validateHospitalForm({ ...ok, lat: 'abc' }).ok, false)
   assert.equal(validateHospitalForm({ ...ok, phone: 'call me' }).ok, false)
   assert.equal(validateHospitalForm({ ...ok, phone: '' }).ok, true)
+})
+
+// ── staff bed-reporting validation ──────────────────────────────────────────────
+import {
+  CONFLICT_MSG, CAPACITY_MISMATCH_MSG,
+  classifyConstraintFailureRefresh, classifyZeroRowRefresh,
+  hasRowChanged, parseBedInt, validateBedCountUpdate, validateCategorySetup,
+} from '../src/lib/staffValidation.ts'
+
+test('staff bed validation rejects negative, non-integer, and available > total', () => {
+  assert.equal(parseBedInt('0'), 0)
+  assert.equal(parseBedInt('12'), 12)
+  assert.equal(parseBedInt('-1'), null)
+  assert.equal(parseBedInt('3.5'), null)
+  assert.equal(parseBedInt('1e3'), null)
+  assert.equal(parseBedInt(''), null)
+
+  assert.equal(validateBedCountUpdate(0, 0).ok, true)
+  assert.equal(validateBedCountUpdate(5, 10).ok, true)
+  assert.equal(validateBedCountUpdate(-1, 10).ok, false)
+  assert.equal(validateBedCountUpdate(11, 10).ok, false)
+  assert.equal(validateBedCountUpdate(0, -1).ok, false)
+  assert.equal(validateBedCountUpdate(2.5, 10).ok, false)
+
+  assert.deepEqual(validateCategorySetup('10', '4'), { ok: true, total: 10, available: 4 })
+  assert.equal(validateCategorySetup('10', '11').ok, false)
+  assert.equal(validateCategorySetup('-5', '0').ok, false)
+  assert.equal(validateCategorySetup('10.5', '2').ok, false)
+  assert.equal(validateCategorySetup('', '2').ok, false)
+})
+
+test('hasRowChanged detects concurrent changes to updated_at, total, or available', () => {
+  const base = { updated_at: '2026-12-02T10:00:00Z', total: 10, available: 4 }
+  assert.equal(hasRowChanged(base, { ...base }), false)
+  assert.equal(hasRowChanged(base, { ...base, updated_at: '2026-12-02T10:01:00Z' }), true)
+  assert.equal(hasRowChanged(base, { ...base, total: 8 }), true)
+  assert.equal(hasRowChanged(base, { ...base, available: 3 }), true)
+  assert.equal(hasRowChanged({ ...base, available: null }, { ...base, available: 0 }), true)
+  assert.ok(CONFLICT_MSG.includes('Another staff session changed this category'))
+  assert.ok(CAPACITY_MISMATCH_MSG.length > 0)
+})
+
+test('refresh error classification handles authFailed, netFailed, missing row, and success separately', () => {
+  const prev = { updated_at: '2026-12-02T10:00:00Z', total: 10, available: 4 }
+  const msgs = {
+    capacityMismatch: CAPACITY_MISMATCH_MSG,
+    conflict: CONFLICT_MSG,
+    network: 'NET_ERR',
+    notSaved: 'NOT_SAVED',
+  }
+
+  assert.equal(classifyConstraintFailureRefresh({ row: null, authFailed: true, netFailed: false }, msgs), 'auth')
+  assert.deepEqual(classifyConstraintFailureRefresh({ row: null, authFailed: false, netFailed: true }, msgs), { message: 'NET_ERR' })
+  assert.deepEqual(classifyConstraintFailureRefresh({ row: null, authFailed: false, netFailed: false }, msgs), { message: 'NOT_SAVED' })
+  assert.deepEqual(classifyConstraintFailureRefresh({ row: { ...prev, total: 3 }, authFailed: false, netFailed: false }, msgs), { message: CAPACITY_MISMATCH_MSG })
+
+  assert.equal(classifyZeroRowRefresh(prev, { row: null, authFailed: true, netFailed: false }, msgs), 'auth')
+  assert.deepEqual(classifyZeroRowRefresh(prev, { row: null, authFailed: false, netFailed: true }, msgs), { message: 'NET_ERR' })
+  assert.deepEqual(classifyZeroRowRefresh(prev, { row: null, authFailed: false, netFailed: false }, msgs), { message: 'NOT_SAVED' })
+  assert.deepEqual(classifyZeroRowRefresh(prev, { row: { ...prev }, authFailed: false, netFailed: false }, msgs), { message: 'NOT_SAVED' })
+  assert.deepEqual(classifyZeroRowRefresh(prev, { row: { ...prev, available: 2, updated_at: '2026-12-02T10:01:00Z' }, authFailed: false, netFailed: false }, msgs), { message: CONFLICT_MSG })
+})
+
+test('timestamp freshness classification, category filtering, All view, and relative time formatting', () => {
+  const now = Date.now()
+  const at120 = new Date(now - 120 * 60_000).toISOString()
+  const at121 = new Date(now - 121 * 60_000).toISOString()
+  const future = new Date(now + 10 * 60_000).toISOString()
+
+  assert.equal(getFreshness(at120, now), 'fresh')
+  assert.equal(getFreshness(at121, now), 'stale')
+  assert.equal(getFreshness('', now), 'unknown')
+  assert.equal(getFreshness('not-a-date', now), 'unknown')
+  assert.equal(getFreshness(null, now), 'unknown')
+  assert.equal(getFreshness(undefined, now), 'unknown')
+  assert.equal(getFreshness(future, now), 'unknown')
+
+  assert.equal(isStale(at120, now), false)
+  assert.equal(isStale(at121, now), true)
+  assert.equal(isStale('', now), false)
+  assert.equal(isStale(future, now), false)
+
+  // formatRelativeTime never returns NaN or Invalid Date
+  for (const bad of ['', 'not-a-date', null, undefined, future]) {
+    const out = formatRelativeTime(bad, now)
+    assert.equal(out, null)
+  }
+  const rel120 = formatRelativeTime(at120, now)
+  assert.equal(rel120, '2h ago')
+  assert.ok(!rel120!.includes('NaN'))
+
+  // Category filtering rejects unknown/invalid/future/stale timestamps while All preserves them
+  const hs = [
+    H('h-120', 'Boundary 120', 13.338, 77.117),
+    H('h-121', 'Stale 121', 13.338, 77.117),
+    H('h-empty', 'Empty Ts', 13.338, 77.117),
+    H('h-bad', 'Bad Ts', 13.338, 77.117),
+    H('h-null', 'Null Ts', 13.338, 77.117),
+    H('h-future', 'Future Ts', 13.338, 77.117),
+  ]
+  const rs: Resource[] = [
+    { ...R('h-120', 'ICU', 2), updated_at: at120 },
+    { ...R('h-121', 'ICU', 2), updated_at: at121 },
+    { ...R('h-empty', 'ICU', 2), updated_at: '' },
+    { ...R('h-bad', 'ICU', 2), updated_at: 'invalid' },
+    { ...R('h-null', 'ICU', 2), updated_at: null as unknown as string },
+    { ...R('h-future', 'ICU', 2), updated_at: future },
+  ]
+
+  const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(filtered.items.map((h) => h.id), ['h-120'])
+  assert.equal(filtered.hiddenNoBeds, 5)
+
+  const all = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'All', query: '', minRadiusIdx: 0, now })
+  assert.equal(all.items.length, 6)
 })

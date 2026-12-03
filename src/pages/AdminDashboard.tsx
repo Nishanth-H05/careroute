@@ -163,7 +163,7 @@ function AdminContent() {
           {o.rows.map(({ hospital: h, status, lastUpdate, staffCount }) => (
             <li key={h.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="font-semibold">{h.name} {h.verified && <span className="text-emerald-300 text-xs">✓ checked</span>}</p>
+                <p className="font-semibold">{h.name} {h.verified && <span className="text-emerald-300 text-xs">✓ listing verified</span>}</p>
                 <p className="text-slate-400 text-xs">{h.address ?? 'No address'} · {h.phone ?? 'No phone'}</p>
                 <p className="text-slate-400 text-xs">Last real update: {ago(lastUpdate)} · Staff logins: {staffCount}</p>
               </div>
@@ -185,7 +185,7 @@ function AdminContent() {
           <div><label htmlFor="hl" className="text-xs text-slate-300">Latitude *</label><input id="hl" className={input} inputMode="decimal" placeholder="13.3379" value={form.lat} onChange={(e) => setForm({ ...form, lat: e.target.value })} /></div>
           <div><label htmlFor="hg" className="text-xs text-slate-300">Longitude *</label><input id="hg" className={input} inputMode="decimal" placeholder="77.1173" value={form.lng} onChange={(e) => setForm({ ...form, lng: e.target.value })} /></div>
         </div>
-        <label className="flex items-center gap-2 text-sm text-slate-200"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} className="w-5 h-5" /> Mark as “listed &amp; checked” (only tick if you have actually verified this hospital)</label>
+        <label className="flex items-center gap-2 text-sm text-slate-200"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} className="w-5 h-5" /> Mark hospital listing as verified (name, address, phone &amp; location checked — does not confirm medical services or bed availability)</label>
         {formError && <p role="alert" className="text-red-200 bg-red-950/60 border border-red-700 rounded-lg px-4 py-2 text-sm">{formError}</p>}
         {formOk && <p role="status" className="text-emerald-300 text-sm font-semibold">✓ {formOk}</p>}
         <div className="flex gap-2">

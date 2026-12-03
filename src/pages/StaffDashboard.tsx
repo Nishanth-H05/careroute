@@ -2,11 +2,20 @@
 // Security model: Row Level Security in Supabase decides what a staff account may touch.
 // The browser never sets timestamps or the data source: database triggers set updated_at = now()
 // and force source = 'hospital_reported' for every signed-in staff write.
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import RequireAuth from '../components/RequireAuth'
 import { CATEGORIES, STALE_MINUTES, isStale, minutesSince, normalizeSource } from '../lib/search'
+import {
+  CAPACITY_MISMATCH_MSG,
+  CONFLICT_MSG,
+  classifyConstraintFailureRefresh,
+  classifyZeroRowRefresh,
+  parseBedInt,
+  validateBedCountUpdate,
+  validateCategorySetup,
+} from '../lib/staffValidation'
 
 interface Resource {
   id: string
@@ -19,7 +28,6 @@ interface Resource {
 }
 
 const COLS = 'id, hospital_id, category, available, total, updated_at, source'
-const MAX_BEDS = 9999
 
 function timeAgo(iso: string): string {
   const mins = minutesSince(iso)
@@ -27,13 +35,6 @@ function timeAgo(iso: string): string {
   if (mins < 60) return `${mins} min ago`
   const hrs = Math.floor(mins / 60)
   return `${hrs} hr ago`
-}
-
-/** Strict whole-number parser: "3" ok, "3.5", "-1", "1e3", "" and " " are rejected. */
-function parseCount(text: string, max: number): number | null {
-  if (!/^\d{1,5}$/.test(text.trim())) return null
-  const n = Number(text.trim())
-  return n >= 0 && n <= max ? n : null
 }
 
 function byCategoryOrder(a: Resource, b: Resource): number {
@@ -56,27 +57,47 @@ interface RowProps {
   isSaving: boolean
   error: string | undefined
   justSaved: boolean
-  onSetCount: (resource: Resource, count: number) => void
+  onSetCount: (resource: Resource, count: number) => Promise<boolean>
 }
 
 function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) {
   const [draft, setDraft] = useState('')
   const isUnreported = resource.available === null
+  const isZero = resource.available === 0
   const stale = !isUnreported && isStale(resource.updated_at)
-  const draftNum = parseCount(draft, resource.total)
-  const draftBad = draft.trim() !== '' && draftNum === null
+  const parsedDraft = parseBedInt(draft)
+  const draftCheck = parsedDraft === null ? null : validateBedCountUpdate(parsedDraft, resource.total)
+  const draftNum = draftCheck?.ok ? parsedDraft : null
+  const draftError =
+    draft.trim() === ''
+      ? null
+      : parsedDraft === null
+        ? 'Enter a valid whole number (0 or more).'
+        : draftCheck && !draftCheck.ok
+          ? draftCheck.error
+          : null
   const source = normalizeSource(resource.source)
 
-  function submitDraft() {
-    if (draftNum === null) return
-    onSetCount(resource, draftNum)
-    setDraft('')
+  async function submitDraft() {
+    if (isSaving || draftNum === null) return
+    const ok = await onSetCount(resource, draftNum)
+    if (ok) setDraft('')
   }
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-white font-semibold text-lg sm:text-xl flex-1">{resource.category}</h2>
+        {isUnreported && (
+          <span className="text-xs font-bold bg-amber-950 text-amber-200 border border-amber-700 rounded-full px-3 py-1 leading-tight">
+            Not reported
+          </span>
+        )}
+        {isZero && (
+          <span className="text-xs font-bold bg-amber-900/60 text-amber-200 border border-amber-600 rounded-full px-3 py-1 leading-tight">
+            0 beds free
+          </span>
+        )}
         {stale && (
           <span className="text-xs font-bold bg-red-600 text-white rounded-full px-3 py-1 leading-tight">
             Stale – please update
@@ -85,14 +106,17 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
       </div>
 
       {isUnreported ? (
-        <p className="text-slate-400 text-sm italic">Not reported yet</p>
+        <p className="text-amber-200/90 text-sm">
+          Not reported yet — patients see “Not reported – call to ask”.
+        </p>
       ) : (
         <div className="flex flex-wrap items-baseline gap-3">
-          <span className="text-4xl font-bold text-cyan-300 tabular-nums leading-none">
+          <span className={`text-4xl font-bold tabular-nums leading-none ${isZero ? 'text-amber-300' : 'text-cyan-300'}`}>
             {resource.available}
             <span className="text-slate-400 text-xl font-normal"> / {resource.total}</span>
           </span>
           <span className="text-slate-400 text-xs">
+            {isZero && <span className="text-amber-200 font-semibold mr-2">Reported full (0 available) ·</span>}
             Updated {timeAgo(resource.updated_at)}
             {source === 'hospital_reported' ? ' · shown to patients as “Reported by hospital”' : ''}
           </span>
@@ -146,12 +170,12 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
             onKeyDown={(e) => { if (e.key === 'Enter') submitDraft() }}
             disabled={isSaving}
             placeholder="0"
-            aria-invalid={draftBad}
+            aria-invalid={!!draftError}
             className="w-full rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 disabled:opacity-50"
           />
-          {draftBad && (
+          {draftError && (
             <span className="text-xs text-red-300">
-              Enter a whole number from 0 to {resource.total}.
+              {draftError}
             </span>
           )}
         </div>
@@ -177,30 +201,34 @@ function SetupRow({ category, busy, error, onCreate }: {
 }) {
   const [total, setTotal] = useState('')
   const [avail, setAvail] = useState('')
-  const t = parseCount(total, MAX_BEDS)
-  const a = t === null ? null : parseCount(avail, t)
-  const bad = (total.trim() !== '' && t === null) || (avail.trim() !== '' && a === null)
+  const validation = validateCategorySetup(total, avail)
+  const showValidationError = (total.trim() !== '' || avail.trim() !== '') && !validation.ok
 
   return (
     <div className="bg-slate-900/60 border border-dashed border-slate-700 rounded-2xl p-4 flex flex-col gap-3">
-      <h2 className="text-slate-200 font-semibold text-lg">{category} <span className="text-slate-400 text-sm font-normal">– not set up yet</span></h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-slate-200 font-semibold text-lg flex-1">{category}</h2>
+        <span className="text-xs font-bold bg-amber-950 text-amber-200 border border-amber-700 rounded-full px-3 py-1 leading-tight">
+          Not reported · not set up yet
+        </span>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1">
           <label htmlFor={`t-${category}`} className="text-xs text-slate-400 font-medium">Total beds</label>
           <input id={`t-${category}`} type="text" inputMode="numeric" value={total} onChange={(e) => setTotal(e.target.value)} disabled={busy}
-            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500" />
+            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50" />
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`a-${category}`} className="text-xs text-slate-400 font-medium">Free right now</label>
           <input id={`a-${category}`} type="text" inputMode="numeric" value={avail} onChange={(e) => setAvail(e.target.value)} disabled={busy}
-            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500" />
+            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50" />
         </div>
       </div>
-      {bad && <p className="text-xs text-red-300">Whole numbers only; free beds cannot be more than total beds.</p>}
+      {showValidationError && !validation.ok && <p className="text-xs text-red-300">{validation.error}</p>}
       {error && <p role="alert" className="text-red-200 text-sm bg-red-950/60 border border-red-700 rounded-lg px-4 py-2">{error}</p>}
       <button
-        onClick={() => { if (t !== null && a !== null) onCreate(category, t, a) }}
-        disabled={busy || t === null || a === null}
+        onClick={() => { if (!busy && validation.ok) onCreate(category, validation.total, validation.available) }}
+        disabled={busy || !validation.ok}
         className="min-h-12 px-5 rounded-xl font-semibold text-sm bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {busy ? 'Saving…' : `Add ${category} beds`}
@@ -221,10 +249,8 @@ function DashboardContent() {
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({})
-  const [confirming, setConfirming] = useState(false)
-  const [confirmMsg, setConfirmMsg] = useState<string | null>(null)
-  const [confirmError, setConfirmError] = useState<string | null>(null)
   const [, setTick] = useState(0)
+  const inFlightRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const interval = setInterval(() => setTick((t) => t + 1), 60_000)
@@ -291,82 +317,139 @@ function DashboardContent() {
     setResources((rs) => rs.map((r) => rows.find((n) => n.id === r.id) ?? r))
   }
 
-  /** Save one count. Success is judged by the row the DATABASE returns, not by the absence of an error:
-   *  a row blocked by RLS comes back as zero rows with no error, which must never look like success. */
-  async function setCount(resource: Resource, count: number) {
-    if (!Number.isInteger(count) || count < 0 || count > resource.total) return
+  async function refreshSingleRow(resourceId: string): Promise<{ row: Resource | null; authFailed: boolean; netFailed: boolean }> {
+    const { data, error } = await supabase
+      .from('resources')
+      .select(COLS)
+      .eq('id', resourceId)
+      .maybeSingle()
+    if (error) {
+      if (isAuthProblem(error)) return { row: null, authFailed: true, netFailed: false }
+      return { row: null, authFailed: false, netFailed: true }
+    }
+    const row = (data as Resource | null) ?? null
+    if (row) mergeRows([row])
+    return { row, authFailed: false, netFailed: false }
+  }
+
+  /** Save one count with atomic optimistic concurrency control.
+   *  The UPDATE only matches if updated_at, total, and available match the loaded row. */
+  async function setCount(resource: Resource, count: number): Promise<boolean> {
+    if (inFlightRef.current.has(resource.id)) return false
+    const check = validateBedCountUpdate(count, resource.total)
+    if (!check.ok) {
+      setRowErrors((e) => ({ ...e, [resource.id]: check.error }))
+      return false
+    }
+    inFlightRef.current.add(resource.id)
     setSaving((s) => ({ ...s, [resource.id]: true }))
     setSavedIds((s) => ({ ...s, [resource.id]: false }))
     setRowErrors((e) => { const ne = { ...e }; delete ne[resource.id]; return ne })
 
-    const { data, error } = await supabase
-      .from('resources')
-      .update({ available: count })
-      .eq('id', resource.id)
-      .select(COLS)
+    try {
+      let query = supabase
+        .from('resources')
+        .update({ available: count })
+        .eq('id', resource.id)
+        .eq('updated_at', resource.updated_at)
+        .eq('total', resource.total)
 
-    if (error) {
-      if (isAuthProblem(error)) { sessionExpired(); return }
-      setRowErrors((e) => ({ ...e, [resource.id]: NETWORK }))
-    } else if (!data || data.length !== 1) {
-      setRowErrors((e) => ({ ...e, [resource.id]: NOT_SAVED }))
-    } else {
+      query = resource.available === null
+        ? query.is('available', null)
+        : query.eq('available', resource.available)
+
+      const { data, error } = await query.select(COLS)
+
+      if (error) {
+        if (isAuthProblem(error)) { sessionExpired(); return false }
+        if (error.code === '23514') {
+          const refreshed = await refreshSingleRow(resource.id)
+          const outcome = classifyConstraintFailureRefresh(refreshed, {
+            capacityMismatch: CAPACITY_MISMATCH_MSG,
+            network: NETWORK,
+            notSaved: NOT_SAVED,
+          })
+          if (outcome === 'auth') { sessionExpired(); return false }
+          setRowErrors((e) => ({ ...e, [resource.id]: outcome.message }))
+        } else {
+          setRowErrors((e) => ({ ...e, [resource.id]: NETWORK }))
+        }
+        return false
+      }
+
+      if (!data || data.length !== 1) {
+        const refreshed = await refreshSingleRow(resource.id)
+        const outcome = classifyZeroRowRefresh(resource, refreshed, {
+          conflict: CONFLICT_MSG,
+          network: NETWORK,
+          notSaved: NOT_SAVED,
+        })
+        if (outcome === 'auth') { sessionExpired(); return false }
+        setRowErrors((e) => ({ ...e, [resource.id]: outcome.message }))
+        return false
+      }
+
       mergeRows(data as Resource[])
       setSavedIds((s) => ({ ...s, [resource.id]: true }))
+      return true
+    } catch {
+      setRowErrors((e) => ({ ...e, [resource.id]: NETWORK }))
+      return false
+    } finally {
+      inFlightRef.current.delete(resource.id)
+      setSaving((s) => { const ns = { ...s }; delete ns[resource.id]; return ns })
     }
-    setSaving((s) => { const ns = { ...s }; delete ns[resource.id]; return ns })
   }
 
   /** Add a bed category that has no row yet (allowed only for this staff member's own hospital by RLS). */
   async function createCategory(category: string, total: number, available: number) {
-    if (!hospitalId) return
+    if (!hospitalId || inFlightRef.current.has(category)) return
+    if (resources.some((r) => r.category === category)) {
+      setRowErrors((e) => ({ ...e, [category]: `${category} is already listed above. Update it there instead.` }))
+      return
+    }
+    const check = validateBedCountUpdate(available, total)
+    if (!check.ok) {
+      setRowErrors((e) => ({ ...e, [category]: check.error }))
+      return
+    }
+    inFlightRef.current.add(category)
     setSaving((s) => ({ ...s, [category]: true }))
     setRowErrors((e) => { const ne = { ...e }; delete ne[category]; return ne })
-    const { data, error } = await supabase
-      .from('resources')
-      .insert({ hospital_id: hospitalId, category, total, available })
-      .select(COLS)
-    if (error) {
-      if (isAuthProblem(error)) { sessionExpired(); return }
+    try {
+      const { data, error } = await supabase
+        .from('resources')
+        .insert({ hospital_id: hospitalId, category, total, available })
+        .select(COLS)
+      if (error) {
+        if (isAuthProblem(error)) { sessionExpired(); return }
+        if (error.code === '23505') {
+          await fetchResources(hospitalId)
+          setRowErrors((e) => ({ ...e, [category]: `${category} already existed — refreshed your bed counts.` }))
+        } else if (error.code === '23514') {
+          setRowErrors((e) => ({ ...e, [category]: CAPACITY_MISMATCH_MSG }))
+        } else {
+          setRowErrors((e) => ({ ...e, [category]: NETWORK }))
+        }
+      } else if (!data || data.length !== 1) {
+        setRowErrors((e) => ({ ...e, [category]: NOT_SAVED }))
+      } else {
+        setResources((rs) => [...rs, ...(data as Resource[])].sort(byCategoryOrder))
+        setSavedIds((s) => ({ ...s, [(data as Resource[])[0].id]: true }))
+      }
+    } catch {
       setRowErrors((e) => ({ ...e, [category]: NETWORK }))
-    } else if (!data || data.length !== 1) {
-      setRowErrors((e) => ({ ...e, [category]: NOT_SAVED }))
-    } else {
-      setResources((rs) => [...rs, ...(data as Resource[])].sort(byCategoryOrder))
-      setSavedIds((s) => ({ ...s, [(data as Resource[])[0].id]: true }))
+    } finally {
+      inFlightRef.current.delete(category)
+      setSaving((s) => { const ns = { ...s }; delete ns[category]; return ns })
     }
-    setSaving((s) => { const ns = { ...s }; delete ns[category]; return ns })
-  }
-
-  /** "Counts are still correct": ONE atomic update that touches no counts. The database trigger
-   *  refreshes updated_at; counts are untouched because only `source` is (re)written. */
-  async function confirmAllCounts() {
-    const reported = resources.filter((r) => r.available !== null)
-    if (reported.length === 0 || !hospitalId) return
-    setConfirming(true)
-    setConfirmMsg(null)
-    setConfirmError(null)
-
-    const { data, error } = await supabase
-      .from('resources')
-      .update({ source: 'hospital_reported' })
-      .eq('hospital_id', hospitalId)
-      .not('available', 'is', null)
-      .select(COLS)
-
-    if (error) {
-      if (isAuthProblem(error)) { sessionExpired(); return }
-      setConfirmError(NETWORK)
-    } else if (!data || data.length !== reported.length) {
-      setConfirmError(NOT_SAVED)
-    } else {
-      mergeRows(data as Resource[])
-      setConfirmMsg('✓ Confirmed. Patients now see these counts as updated just now.')
-    }
-    setConfirming(false)
   }
 
   const reportedRows = resources.filter((r) => r.available !== null)
+  const unreportedCategories = [
+    ...resources.filter((r) => r.available === null).map((r) => r.category),
+    ...CATEGORIES.filter((c) => !resources.some((r) => r.category === c)),
+  ]
   const newest = reportedRows.length
     ? reportedRows.reduce((a, r) => (new Date(r.updated_at) > new Date(a) ? r.updated_at : a), reportedRows[0].updated_at)
     : null
@@ -404,19 +487,10 @@ function DashboardContent() {
       )}
       {loading && <p className="text-slate-400 text-sm">Loading bed counts…</p>}
 
-      {!loading && hospitalId && reportedRows.length > 0 && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-2">
-          <p className="text-slate-300 text-sm">Nothing has changed since your last update?</p>
-          <button
-            onClick={confirmAllCounts}
-            disabled={confirming}
-            className="min-h-14 w-full text-base font-bold rounded-2xl bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2"
-          >
-            {confirming ? 'Confirming…' : 'Counts are still correct'}
-          </button>
-          {confirmMsg && <p role="status" className="text-emerald-300 text-sm font-semibold">{confirmMsg}</p>}
-          {confirmError && <p role="alert" className="text-red-200 text-sm bg-red-950/60 border border-red-700 rounded-lg px-4 py-2">{confirmError}</p>}
-        </div>
+      {!loading && hospitalId && unreportedCategories.length > 0 && (
+        <p role="status" className="text-amber-200 text-sm bg-amber-950/50 border border-amber-700 rounded-xl px-4 py-3 w-full">
+          Not yet reported: <span className="font-semibold">{unreportedCategories.join(', ')}</span>
+        </p>
       )}
 
       {!loading && hospitalId && resources.map((r) => (

@@ -10,8 +10,10 @@ import {
   RADII_KM,
   STALE_MINUTES,
   applyResourceChange,
-  isStale,
-  minutesSince,
+  formatRelativeTime,
+  getFreshness,
+  getServiceCapabilityStatus,
+  hasRealReports,
   normalizeSource,
   searchHospitals,
   type CategoryFilter,
@@ -35,15 +37,6 @@ const SOURCE_CONFIG: Record<SourceKey, { label: string; className: string }> = {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-function relativeTime(iso: string, now: number): string {
-  const mins = minutesSince(iso, now)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins} min ago`
-  const h = Math.floor(mins / 60)
-  const m = mins % 60
-  return m === 0 ? `${h}h ago` : `${h}h ${m}m ago`
-}
-
 function formatDistance(km: number | null): string {
   if (km == null) return ''
   return km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(1)} km away`
@@ -64,14 +57,17 @@ function directionsHref(h: Hospital): string {
 function BedRow({ category, res, highlight, now }: { category: string; res: Resource | undefined; highlight: boolean; now: number }) {
   const src = normalizeSource(res?.source)
   const cfg = SOURCE_CONFIG[src]
-  const stale = !!res && res.available != null && isStale(res.updated_at, now)
   const unreported = !res || res.available == null
+  const freshness = !unreported ? getFreshness(res.updated_at, now) : 'unknown'
+  const stale = !unreported && freshness === 'stale'
+  const unknownTime = !unreported && freshness === 'unknown'
+  const updatedLabel = !unreported ? formatRelativeTime(res.updated_at, now) : null
 
   return (
     <li
       className={`flex flex-col gap-1 py-3 px-3 rounded-md border ${
         highlight ? 'border-cyan-400 bg-cyan-50/40' : 'border-slate-100 bg-white'
-      } ${stale ? 'opacity-80' : ''}`}
+      } ${stale || unknownTime ? 'opacity-80' : ''}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium text-slate-800 text-base">{category}</span>
@@ -84,18 +80,31 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
         <p className="text-sm text-slate-500 italic">Not reported – call to ask</p>
       ) : (
         <>
-          <p className={`text-sm font-semibold ${stale ? 'text-slate-500' : 'text-slate-800'}`}>
+          <p className={`text-sm font-semibold ${stale || unknownTime ? 'text-slate-600' : 'text-slate-800'}`}>
             {res.available} available{res.total != null ? ` of ${res.total}` : ''}
             {res.available === 0 && <span className="font-normal text-slate-500"> – none reported free</span>}
           </p>
-          <p className="text-xs text-slate-500">
-            Updated {relativeTime(res.updated_at, now)}
-            {stale && (
-              <span className="ml-2 font-semibold text-amber-700">
-                Possibly out of date (over {STALE_MINUTES / 60} h) – call to confirm
-              </span>
-            )}
-          </p>
+          {updatedLabel && (
+            <p className="text-xs text-slate-500">
+              Updated {updatedLabel}
+            </p>
+          )}
+          {stale && (
+            <p
+              role="note"
+              className="mt-1 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1"
+            >
+              Possibly out of date (over {STALE_MINUTES / 60} h) – call to confirm
+            </p>
+          )}
+          {unknownTime && (
+            <p
+              role="note"
+              className="mt-1 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1"
+            >
+              Update time unknown — call to confirm
+            </p>
+          )}
         </>
       )}
     </li>
@@ -105,6 +114,10 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
 // ── Hospital card ──────────────────────────────────────────────────────────────
 
 function HospitalCard({ hospital, category, now }: { hospital: HospitalView; category: CategoryFilter; now: number }) {
+  const orderedResources = CATEGORIES
+    .map((c) => hospital.resources.find((r) => r.category === c))
+    .filter((r): r is Resource => Boolean(r))
+
   return (
     <li className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm">
       <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
@@ -112,7 +125,7 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
           <h2 className="text-lg font-bold text-slate-900 leading-tight">{hospital.name}</h2>
           {hospital.verified && (
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-full px-2 py-0.5">
-              ✓ Listed &amp; checked
+              ✓ Listing verified
             </span>
           )}
         </div>
@@ -153,18 +166,27 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
         )}
       </div>
 
-      <div className="px-3 py-2">
-        <ul className="flex flex-col gap-1" aria-label={`Bed categories for ${hospital.name}`}>
-          {CATEGORIES.map((c) => (
-            <BedRow
-              key={c}
-              category={c}
-              res={hospital.resources.find((r) => r.category === c)}
-              highlight={category === c}
-              now={now}
-            />
-          ))}
-        </ul>
+      <div className="px-4 py-3 flex flex-col gap-2">
+        <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+          Service capability: <span className="font-semibold text-slate-900">{getServiceCapabilityStatus(hospital)}</span>
+          <span className="text-slate-600"> — call to confirm emergency, ICU, maternity, trauma, or inpatient services.</span>
+        </p>
+
+        {orderedResources.length > 0 ? (
+          <ul className="flex flex-col gap-1" aria-label={`Bed availability for ${hospital.name}`}>
+            {orderedResources.map((res) => (
+              <BedRow
+                key={res.id}
+                category={res.category}
+                res={res}
+                highlight={category === res.category}
+                now={now}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-slate-500 italic">Not reported – call to ask</p>
+        )}
       </div>
     </li>
   )
@@ -288,9 +310,12 @@ export default function PatientSearch() {
     setGeo('idle')
   }
 
+  const anyRealReports = hasRealReports(resources)
+  const effectiveCategory: CategoryFilter = anyRealReports ? category : 'All'
+
   const result = useMemo(
-    () => searchHospitals({ hospitals, resources, origin, category, query, minRadiusIdx }),
-    [hospitals, resources, origin, category, query, minRadiusIdx],
+    () => searchHospitals({ hospitals, resources, origin, category: effectiveCategory, query, minRadiusIdx, now }),
+    [hospitals, resources, origin, effectiveCategory, query, minRadiusIdx, now],
   )
 
   const anyDemoVisible = result.items.some((h) =>
@@ -414,14 +439,16 @@ export default function PatientSearch() {
             </p>
             <div role="group" aria-labelledby="chips-label" className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
               {FILTER_CHIPS.map((chip) => {
-                const active = category === chip
+                const active = effectiveCategory === chip
+                const disabled = !anyRealReports && chip !== 'All'
                 return (
                   <button
                     key={chip}
                     type="button"
+                    disabled={disabled}
                     aria-pressed={active}
                     onClick={() => { setCategory(chip); setMinRadiusIdx(0) }}
-                    className={`flex-shrink-0 min-h-10 px-4 text-sm font-semibold rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-cyan-700 ${
+                    className={`flex-shrink-0 min-h-10 px-4 text-sm font-semibold rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white ${
                       active ? 'bg-cyan-700 text-white border-cyan-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
@@ -430,6 +457,11 @@ export default function PatientSearch() {
                 )
               })}
             </div>
+            {!anyRealReports && (
+              <p className="mt-1.5 text-xs text-slate-600">
+                Bed-category filtering will become available when hospitals begin reporting availability.
+              </p>
+            )}
           </div>
         </section>
 
@@ -467,11 +499,16 @@ export default function PatientSearch() {
                   Some numbers below are <strong>demonstration data</strong>, not real hospital reports.
                 </p>
               )}
+              {!anyRealReports && hospitals.length > 0 && (
+                <p role="status" className="mb-3 text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+                  No hospitals have submitted bed availability reports yet. Call hospitals directly to confirm capacity and services.
+                </p>
+              )}
 
               {result.items.length > 0 ? (
                 <ul className="flex flex-col gap-4" aria-label="Hospitals">
                   {result.items.map((h) => (
-                    <HospitalCard key={h.id} hospital={h} category={category} now={now} />
+                    <HospitalCard key={h.id} hospital={h} category={effectiveCategory} now={now} />
                   ))}
                 </ul>
               ) : (
@@ -518,8 +555,10 @@ export default function PatientSearch() {
         <footer className="mt-8 pt-4 border-t border-slate-200">
           <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">What the labels mean</p>
           <ul className="flex flex-col gap-1 text-xs text-slate-700">
-            <li><strong>Reported by hospital</strong> – staff entered these numbers; not checked by us.</li>
-            <li><strong>Independently confirmed</strong> – checked by the CareRoute team (for example by phone).</li>
+            <li><strong>Listing verified</strong> – listing details (name, address, location) were checked; does <strong>not</strong> confirm medical services or bed availability.</li>
+            <li><strong>Service capability: Not confirmed</strong> – emergency, ICU, maternity, trauma, or inpatient services are not verified; call the hospital to confirm.</li>
+            <li><strong>Reported by hospital</strong> – bed availability entered by staff; not checked by us.</li>
+            <li><strong>Independently confirmed</strong> – bed availability checked by the CareRoute team (for example by phone).</li>
             <li><strong>Possibly out of date</strong> – not updated for over {STALE_MINUTES / 60} hours.</li>
             <li><strong>Demo data</strong> – placeholder numbers, not real.</li>
             <li><strong>Not reported</strong> – the hospital has not shared this number.</li>

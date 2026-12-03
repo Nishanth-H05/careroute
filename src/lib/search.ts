@@ -3,9 +3,11 @@ export type BedCategory = 'General' | 'Semi-special' | 'Special' | 'ICU'
 export const CATEGORIES: BedCategory[] = ['General', 'Semi-special', 'Special', 'ICU']
 export type CategoryFilter = 'All' | BedCategory
 export type SourceKey = 'demo' | 'hospital_reported' | 'hospital_confirmed' | 'unknown'
+export type FreshnessStatus = 'fresh' | 'stale' | 'unknown'
 
 export const RADII_KM = [5, 10, 20, 50] as const
 export const STALE_MINUTES = 120
+export const UNCONFIRMED_CAPABILITY_LABEL = 'Not confirmed'
 
 export interface Hospital {
   id: string
@@ -65,12 +67,44 @@ export function minutesSince(iso: string, now: number = Date.now()): number {
   return Math.floor((now - new Date(iso).getTime()) / 60_000)
 }
 
-export function isStale(iso: string, now: number = Date.now()): boolean {
-  return minutesSince(iso, now) > STALE_MINUTES
+export function getFreshness(iso: string | null | undefined, now: number = Date.now()): FreshnessStatus {
+  if (typeof iso !== 'string' || iso.trim() === '') return 'unknown'
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return 'unknown'
+  const diffMs = now - ts
+  if (diffMs < 0) return 'unknown'
+  return Math.floor(diffMs / 60_000) > STALE_MINUTES ? 'stale' : 'fresh'
+}
+
+export function isStale(iso: string | null | undefined, now: number = Date.now()): boolean {
+  return getFreshness(iso, now) === 'stale'
+}
+
+export function formatRelativeTime(iso: string | null | undefined, now: number = Date.now()): string | null {
+  if (getFreshness(iso, now) === 'unknown') return null
+  const mins = minutesSince(iso as string, now)
+  if (!Number.isFinite(mins) || mins < 0) return null
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  return m === 0 ? `${h}h ago` : `${h}h ${m}m ago`
 }
 
 export function normalizeSource(s: string | null | undefined): SourceKey {
   return s === 'demo' || s === 'hospital_reported' || s === 'hospital_confirmed' ? s : 'unknown'
+}
+
+export function hasRealReports(resources: Resource[]): boolean {
+  return resources.some((r) => normalizeSource(r.source) !== 'demo')
+}
+
+/**
+ * CareRoute does not currently store verified per-hospital medical service capabilities.
+ * Never infer capabilities from hospital name, verified listing flag, or bed records.
+ */
+export function getServiceCapabilityStatus(_hospital: Pick<Hospital, 'id' | 'name' | 'verified'>): string {
+  return UNCONFIRMED_CAPABILITY_LABEL
 }
 
 /** Apply one Supabase realtime payload to the flat resource list (immutable). */
@@ -94,6 +128,7 @@ export interface SearchInput {
   category: CategoryFilter
   query: string
   minRadiusIdx: number
+  now?: number
 }
 
 export interface SearchResult {
@@ -115,7 +150,7 @@ function byDistanceThenName(a: HospitalView, b: HospitalView): number {
 }
 
 export function searchHospitals(input: SearchInput): SearchResult {
-  const { hospitals, resources, origin, category, query, minRadiusIdx } = input
+  const { hospitals, resources, origin, category, query, minRadiusIdx, now = Date.now() } = input
   const q = query.trim().toLowerCase()
 
   const views: HospitalView[] = hospitals
@@ -132,8 +167,14 @@ export function searchHospitals(input: SearchInput): SearchResult {
 
   const hasBeds = (h: HospitalView): boolean => {
     if (category === 'All') return true
-    const r = h.resources.find((x) => x.category === category)
-    return !!r && r.available != null && r.available > 0
+    return h.resources.some(
+      (x) =>
+        x.category === category &&
+        normalizeSource(x.source) !== 'demo' &&
+        x.available != null &&
+        x.available > 0 &&
+        getFreshness(x.updated_at, now) === 'fresh',
+    )
   }
   const eligible = matched.filter(hasBeds)
 
