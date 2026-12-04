@@ -23,6 +23,7 @@ import {
   type HospitalView,
   type Origin,
   type Resource,
+  type ResourceKind,
   type SourceKey,
 } from '../lib/search'
 
@@ -163,7 +164,7 @@ function BedRow({ category, res, highlight, now, unit = 'beds' }: { category: st
 
 // ── Hospital card ──────────────────────────────────────────────────────────────
 
-function HospitalCard({ hospital, category, now }: { hospital: HospitalView; category: CategoryFilter; now: number }) {
+function HospitalCard({ hospital, category, now, activeTab }: { hospital: HospitalView; category: CategoryFilter; now: number; activeTab: ResourceKind }) {
   const orderedResources = sortByCategoryOrder(hospital.resources)
   const bedResources = orderedResources.filter((r) => normalizeKind(r.kind) === 'bed')
   const equipmentResources = orderedResources.filter((r) => normalizeKind(r.kind) === 'equipment')
@@ -230,39 +231,45 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
           Service capability: <span className="font-semibold text-slate-900">{getServiceCapabilityStatus(hospital)}</span>
         </p>
 
-        <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Beds</p>
-        {bedResources.length > 0 ? (
-          <ul className="flex flex-col gap-1.5" aria-label={`Bed availability for ${hospital.name}`}>
-            {bedResources.map((res) => (
-              <BedRow
-                key={res.id}
-                category={res.category}
-                res={res}
-                highlight={category === res.category}
-                now={now}
-              />
-            ))}
-          </ul>
+        {activeTab === 'bed' ? (
+          <>
+            <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Beds</p>
+            {bedResources.length > 0 ? (
+              <ul className="flex flex-col gap-1.5" aria-label={`Bed availability for ${hospital.name}`}>
+                {bedResources.map((res) => (
+                  <BedRow
+                    key={res.id}
+                    category={res.category}
+                    res={res}
+                    highlight={category === res.category}
+                    now={now}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-600 italic">Not reported – call to ask</p>
+            )}
+          </>
         ) : (
-          <p className="text-sm text-slate-600 italic">Not reported – call to ask</p>
-        )}
-
-        {equipmentResources.length > 0 && (
-          <div className="mt-2 pt-2 border-t border-slate-100 flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5">
             <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Equipment</p>
             <p className="text-xs text-slate-500">Reported equipment availability - phone the hospital to confirm.</p>
-            <ul className="flex flex-col gap-1.5" aria-label={`Equipment availability for ${hospital.name}`}>
-              {equipmentResources.map((res) => (
-                <BedRow
-                  key={res.id}
-                  category={res.category}
-                  res={res}
-                  highlight={false}
-                  now={now}
-                  unit="units"
-                />
-              ))}
-            </ul>
+            {equipmentResources.length > 0 ? (
+              <ul className="flex flex-col gap-1.5" aria-label={`Equipment availability for ${hospital.name}`}>
+                {equipmentResources.map((res) => (
+                  <BedRow
+                    key={res.id}
+                    category={res.category}
+                    res={res}
+                    highlight={false}
+                    now={now}
+                    unit="units"
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-600 italic">No equipment reported – call to ask</p>
+            )}
           </div>
         )}
       </div>
@@ -287,6 +294,7 @@ export default function PatientSearch() {
   const [showLocationSheet, setShowLocationSheet] = useState(true)
   const [sheetManual, setSheetManual] = useState(false)
 
+  const [activeTab, setActiveTab] = useState<ResourceKind>('bed')
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [query, setQuery] = useState('')
   const [minRadiusIdx, setMinRadiusIdx] = useState(0)
@@ -701,6 +709,35 @@ export default function PatientSearch() {
         </section>
 
         <section id="results" aria-label="Hospitals" aria-live="polite">
+          <div
+            role="tablist"
+            aria-label="Resource view"
+            className="mb-4 grid grid-cols-2 gap-2 bg-white border border-slate-200 p-1.5 rounded-2xl shadow-sm"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'bed'}
+              onClick={() => setActiveTab('bed')}
+              className={`min-h-11 px-4 rounded-xl text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 ${
+                activeTab === 'bed' ? 'bg-cyan-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Beds
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'equipment'}
+              onClick={() => setActiveTab('equipment')}
+              className={`min-h-11 px-4 rounded-xl text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 ${
+                activeTab === 'equipment' ? 'bg-cyan-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Equipment
+            </button>
+          </div>
+
           {loading ? (
             <div aria-busy="true" aria-label="Loading hospitals" className="flex flex-col gap-4">
               {[0, 1, 2].map((i) => (
@@ -755,7 +792,7 @@ export default function PatientSearch() {
               {result.items.length > 0 ? (
                 <ul className="flex flex-col gap-4" aria-label="Hospitals">
                   {result.items.map((h) => (
-                    <HospitalCard key={h.id} hospital={h} category={effectiveCategory} now={now} />
+                    <HospitalCard key={h.id} hospital={h} category={effectiveCategory} now={now} activeTab={activeTab} />
                   ))}
                 </ul>
               ) : (
