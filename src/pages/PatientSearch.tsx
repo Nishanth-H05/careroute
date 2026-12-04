@@ -261,6 +261,8 @@ export default function PatientSearch() {
   const [origin, setOrigin] = useState<Origin | null>(null)
   const [originLabel, setOriginLabel] = useState('')
   const [geo, setGeo] = useState<GeoState>('idle')
+  const [showLocationSheet, setShowLocationSheet] = useState(true)
+  const [sheetManual, setSheetManual] = useState(false)
 
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [query, setQuery] = useState('')
@@ -372,9 +374,10 @@ export default function PatientSearch() {
     }
   }, [load, refreshResources])
 
-  const useMyLocation = () => {
+  const requestLocation = useCallback(() => {
     if (!('geolocation' in navigator)) {
       setGeo('unavailable')
+      setSheetManual(true)
       return
     }
     setGeo('locating')
@@ -385,11 +388,34 @@ export default function PatientSearch() {
         setOriginLabel('your current location')
         setMinRadiusIdx(0)
         setGeo('idle')
+        setShowLocationSheet(false)
+        setSheetManual(false)
       },
-      (err) => setGeo(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable'),
+      (err) => {
+        setGeo(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable')
+        setSheetManual(true)
+      },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
-  }
+  }, [])
+
+  // Auto-locate on first visit only when geolocation permission is already granted.
+  useEffect(() => {
+    if (!('permissions' in navigator) || typeof navigator.permissions?.query !== 'function') return
+    let cancelled = false
+    navigator.permissions
+      .query({ name: 'geolocation' })
+      .then((status) => {
+        if (!cancelled && status.state === 'granted') {
+          setShowLocationSheet(false)
+          requestLocation()
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [requestLocation])
 
   const chooseTown = (name: string) => {
     const t = TOWNS.find((x) => x.name === name)
@@ -398,6 +424,13 @@ export default function PatientSearch() {
     setOriginLabel(`${t.name} (approximate)`)
     setMinRadiusIdx(0)
     setGeo('idle')
+    setShowLocationSheet(false)
+    setSheetManual(false)
+  }
+
+  const skipLocationSheet = () => {
+    setShowLocationSheet(false)
+    setSheetManual(false)
   }
 
   const anyRealReports = hasRealReports(resources)
@@ -463,6 +496,81 @@ export default function PatientSearch() {
       </header>
 
       <main className="max-w-xl mx-auto px-4 pt-4 pb-16">
+        {showLocationSheet && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="location-sheet-title"
+            onKeyDown={(e) => { if (e.key === 'Escape') skipLocationSheet() }}
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-5 shadow-xl flex flex-col gap-3">
+              <h2 id="location-sheet-title" className="text-lg font-bold text-slate-900">
+                Find hospitals near me
+              </h2>
+              <p className="text-sm text-slate-600">
+                Share your location to sort nearby hospitals by distance, or pick a town manually. Your location stays in memory on this device only.
+              </p>
+
+              {(geo === 'denied' || geo === 'unavailable') && (
+                <p role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+                  {geo === 'denied'
+                    ? 'Location permission is off. Choose your nearest town below, or skip to see all hospitals.'
+                    : 'Could not get your location or it timed out. Choose your nearest town below, or skip to see all hospitals.'}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={requestLocation}
+                disabled={geo === 'locating'}
+                className="w-full min-h-12 px-4 text-sm font-bold text-white bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+              >
+                {geo === 'locating' ? 'Finding your location…' : 'Allow location'}
+              </button>
+
+              {!sheetManual ? (
+                <button
+                  type="button"
+                  onClick={() => setSheetManual(true)}
+                  className="w-full min-h-12 px-4 text-sm font-semibold text-cyan-900 bg-cyan-50 border border-cyan-200 hover:bg-cyan-100 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+                >
+                  Choose location manually
+                </button>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <label htmlFor="sheet-town" className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Select your nearest town
+                  </label>
+                  <select
+                    id="sheet-town"
+                    value=""
+                    onChange={(e) => chooseTown(e.target.value)}
+                    className="w-full min-h-12 px-3 text-base bg-white border border-slate-300 rounded-xl focus-visible:outline-2 focus-visible:outline-cyan-700"
+                  >
+                    <option value="" disabled>
+                      Select a town…
+                    </option>
+                    {TOWNS.map((t) => (
+                      <option key={t.name} value={t.name}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={skipLocationSheet}
+                className="w-full min-h-11 px-4 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+              >
+                Skip, show all hospitals
+              </button>
+            </div>
+          </div>
+        )}
+
         <section aria-label="Find hospitals near you" className="mb-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
           <p className="mb-3 text-sm text-slate-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
             <strong>In an emergency, call 112 first.</strong> Bed numbers are reported by hospitals and can be wrong or
@@ -471,7 +579,7 @@ export default function PatientSearch() {
 
           <button
             type="button"
-            onClick={useMyLocation}
+            onClick={requestLocation}
             disabled={geo === 'locating'}
             className="w-full min-h-14 text-base font-bold text-white bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 rounded-2xl shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
           >
