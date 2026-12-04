@@ -2,13 +2,12 @@
 // Design: light theme, mobile-first, one accent colour (cyan-700), system font, WCAG AA.
 // Data flow: raw hospitals + resources live in state; the visible list is DERIVED from them
 // (search.ts), so realtime updates can never reset or fight the user's filter.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
   TOWNS,
   RADII_KM,
   STALE_MINUTES,
-  applyResourceChange,
   formatRelativeTime,
   getActiveFilterCategories,
   getFreshness,
@@ -269,40 +268,68 @@ export default function PatientSearch() {
   const [live, setLive] = useState<LiveState>('connecting')
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
   const [now, setNow] = useState(() => Date.now())
+  const hospitalsSeqRef = useRef(0)
+  const resourcesSeqRef = useRef(0)
+  const resourcesInFlightRef = useRef(false)
+  const pendingRefreshRef = useRef(false)
 
   // Fetch everything. A failed request is an ERROR state, never an empty result list.
   const load = useCallback(async (quiet: boolean) => {
+    const hSeq = ++hospitalsSeqRef.current
+    const rSeq = ++resourcesSeqRef.current
     if (!quiet) setLoading(true)
     const [h, r] = await Promise.all([
       supabase.from('hospitals').select(HOSPITAL_COLS),
       supabase.from('resources').select(RESOURCE_COLS),
     ])
+    if (hSeq !== hospitalsSeqRef.current) return
     if (h.error || r.error) {
-      setLoadError('Could not load hospital data. Check your connection and try again. In an emergency call 112.')
+      if (!quiet) {
+        setLoadError('Could not load hospital data. Check your connection and try again. In an emergency call 112.')
+      }
     } else {
       setHospitals((h.data ?? []) as Hospital[])
-      setResources((r.data ?? []) as Resource[])
+      if (rSeq === resourcesSeqRef.current) {
+        setResources((r.data ?? []) as Resource[])
+      }
       setLoadError(null)
     }
     setLoading(false)
+  }, [])
+
+  // Refetch only current patient resources without overlapping requests or stale overwrites.
+  const refreshResources = useCallback(async () => {
+    if (resourcesInFlightRef.current) {
+      pendingRefreshRef.current = true
+      return
+    }
+    resourcesInFlightRef.current = true
+    try {
+      do {
+        pendingRefreshRef.current = false
+        const rSeq = ++resourcesSeqRef.current
+        const { data, error } = await supabase.from('resources').select(RESOURCE_COLS)
+        if (rSeq === resourcesSeqRef.current && !error && data) {
+          setResources(data as Resource[])
+          setNow(Date.now())
+        }
+      } while (pendingRefreshRef.current)
+    } finally {
+      resourcesInFlightRef.current = false
+    }
   }, [])
 
   useEffect(() => {
     void load(false)
   }, [load])
 
-  // Realtime: merge changes into the raw list only – the visible list is derived, so filters are unaffected.
+  // Realtime: on every resources event, update clock and refetch current patient resources.
   useEffect(() => {
     const channel = supabase
       .channel('resources-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'resources' }, (payload) => {
-        setResources((prev) =>
-          applyResourceChange(prev, {
-            eventType: payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE',
-            new: payload.new as Partial<Resource>,
-            old: payload.old as Partial<Resource>,
-          }),
-        )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'resources' }, () => {
+        setNow(Date.now())
+        void refreshResources()
       })
       .subscribe((status) => {
         setLive(status === 'SUBSCRIBED' ? 'live' : status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED' ? 'down' : 'connecting')
@@ -310,11 +337,17 @@ export default function PatientSearch() {
     return () => {
       void supabase.removeChannel(channel)
     }
-  }, [])
+  }, [refreshResources])
 
-  // Keep "x min ago" honest, and re-sync when the tab comes back or the network returns.
+  // Keep "x min ago" honest, run 30s fallback polling while visible, and re-sync on focus/online.
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 60_000)
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNow(Date.now())
+        void refreshResources()
+      }
+    }, 30_000)
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         setNow(Date.now())
@@ -331,11 +364,12 @@ export default function PatientSearch() {
     window.addEventListener('offline', goOffline)
     return () => {
       clearInterval(tick)
+      clearInterval(poll)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', goOnline)
       window.removeEventListener('offline', goOffline)
     }
-  }, [load])
+  }, [load, refreshResources])
 
   const useMyLocation = () => {
     if (!('geolocation' in navigator)) {

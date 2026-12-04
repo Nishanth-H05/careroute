@@ -21,10 +21,12 @@ import {
   MAX_BEDS,
   classifyConstraintFailureRefresh,
   classifyZeroRowRefresh,
+  hasRowChanged,
   parseBedInt,
   validateBedCountUpdate,
   validateCapacityEdit,
   validateCategoryName,
+  validateCategoryRename,
   validateCategorySetup,
 } from '../lib/staffValidation'
 
@@ -61,19 +63,41 @@ const NETWORK = 'Save failed. Check your connection and try again.'
 
 interface RowProps {
   resource: Resource
+  existingCategories: string[]
   isSaving: boolean
   error: string | undefined
   justSaved: boolean
   onSetCount: (resource: Resource, count: number) => Promise<boolean>
   onUpdateCapacity: (resource: Resource, total: number, available: number | null) => Promise<boolean>
+  onRenameCategory: (resource: Resource, newCategory: string) => Promise<boolean>
+  onDeleteCategory: (resource: Resource) => Promise<boolean>
 }
 
-function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapacity }: RowProps) {
+function BedRow({
+  resource,
+  existingCategories,
+  isSaving,
+  error,
+  justSaved,
+  onSetCount,
+  onUpdateCapacity,
+  onRenameCategory,
+  onDeleteCategory,
+}: RowProps) {
   const [draft, setDraft] = useState('')
-  const [editingCapacity, setEditingCapacity] = useState(false)
+  const [activePanel, setActivePanel] = useState<'none' | 'capacity' | 'rename' | 'delete'>('none')
   const [capTotal, setCapTotal] = useState('')
   const [capAvail, setCapAvail] = useState('')
   const [capConfirmed, setCapConfirmed] = useState(false)
+  const [renameText, setRenameText] = useState('')
+  const [renameConfirmed, setRenameConfirmed] = useState(false)
+  const [renameSnapshot, setRenameSnapshot] = useState<{
+    id: string
+    updated_at: string
+    total: number
+    available: number | null
+    category: string
+  } | null>(null)
   const isUnreported = resource.available === null
   const isZero = resource.available === 0
   const stale = !isUnreported && isStale(resource.updated_at)
@@ -96,20 +120,58 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapa
   })
   const needsAvailConfirm = capAvail.trim() !== ''
 
+  const renameValidation = validateCategoryRename(renameText, existingCategories, resource.category, {
+    wasAvailableNull: isUnreported,
+    confirmedAvailable: renameConfirmed,
+  })
+  const renameStale =
+    activePanel === 'rename' &&
+    renameSnapshot !== null &&
+    (renameSnapshot.id !== resource.id || hasRowChanged(renameSnapshot, resource))
+
   function openCapacityEdit() {
     setCapTotal(String(resource.total))
     setCapAvail(resource.available === null ? '' : String(resource.available))
     setCapConfirmed(false)
-    setEditingCapacity(true)
+    setActivePanel('capacity')
+  }
+
+  function openRename() {
+    setRenameText(resource.category)
+    setRenameConfirmed(false)
+    setRenameSnapshot({
+      id: resource.id,
+      updated_at: resource.updated_at,
+      total: resource.total,
+      available: resource.available,
+      category: resource.category,
+    })
+    setActivePanel('rename')
   }
 
   async function saveCapacityEdit() {
     if (isSaving || !capValidation.ok) return
     const ok = await onUpdateCapacity(resource, capValidation.total, capValidation.available)
     if (ok) {
-      setEditingCapacity(false)
+      setActivePanel('none')
       setCapConfirmed(false)
     }
+  }
+
+  async function saveRename() {
+    if (isSaving || renameStale || !renameValidation.ok) return
+    const ok = await onRenameCategory(resource, renameValidation.category)
+    if (ok) {
+      setActivePanel('none')
+      setRenameConfirmed(false)
+      setRenameSnapshot(null)
+    }
+  }
+
+  async function confirmDelete() {
+    if (isSaving) return
+    const ok = await onDeleteCategory(resource)
+    if (ok) setActivePanel('none')
   }
 
   async function submitDraft() {
@@ -222,8 +284,8 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapa
         </button>
       </div>
 
-      {!editingCapacity ? (
-        <div className="flex justify-end">
+      {activePanel === 'none' && (
+        <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"
             disabled={isSaving}
@@ -232,8 +294,26 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapa
           >
             Edit capacity
           </button>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={openRename}
+            className="min-h-11 px-4 rounded-xl text-xs font-semibold text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2"
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => setActivePanel('delete')}
+            className="min-h-11 px-4 rounded-xl text-xs font-semibold text-red-200 bg-red-950/50 border border-red-800 hover:bg-red-900/60 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-red-500 focus-visible:outline-offset-2"
+          >
+            Delete
+          </button>
         </div>
-      ) : (
+      )}
+
+      {activePanel === 'capacity' && (
         <div className="bg-slate-950/70 border border-slate-700 rounded-xl p-3 flex flex-col gap-3">
           <p className="text-xs font-semibold text-slate-200">Edit {resource.category} capacity</p>
           <div className="grid grid-cols-2 gap-3">
@@ -304,9 +384,109 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapa
               type="button"
               disabled={isSaving}
               onClick={() => {
-                setEditingCapacity(false)
+                setActivePanel('none')
                 setCapConfirmed(false)
               }}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activePanel === 'rename' && (
+        <div className="bg-slate-950/70 border border-slate-700 rounded-xl p-3 flex flex-col gap-3">
+          <p className="text-xs font-semibold text-slate-200">Rename {resource.category}</p>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`rename-${resource.id}`} className="text-xs text-slate-400 font-medium">
+              Category name (2–60 characters)
+            </label>
+            <input
+              id={`rename-${resource.id}`}
+              type="text"
+              maxLength={80}
+              value={renameText}
+              onChange={(e) => setRenameText(e.target.value)}
+              disabled={isSaving}
+              className="rounded-xl border border-slate-700 bg-slate-800 text-white px-3 py-2.5 text-base focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+            />
+          </div>
+
+          {!isUnreported && (
+            <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={renameConfirmed}
+                onChange={(e) => setRenameConfirmed(e.target.checked)}
+                disabled={isSaving}
+                className="mt-0.5 w-4 h-4 accent-cyan-500"
+              />
+              <span>
+                I confirm the displayed available count ({resource.available} / {resource.total}) is still accurate right now.
+              </span>
+            </label>
+          )}
+
+          {renameStale && (
+            <p role="alert" className="text-xs text-amber-200 bg-amber-950/60 border border-amber-700 rounded-lg px-3 py-2">
+              This row changed while the Rename panel was open. Cancel and reopen Rename to review the latest counts before saving.
+            </p>
+          )}
+          {!renameStale && !renameValidation.ok && (
+            <p className="text-xs text-red-300">{renameValidation.error}</p>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isSaving || renameStale || !renameValidation.ok}
+              onClick={saveRename}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500"
+            >
+              {isSaving ? 'Saving…' : 'Save name'}
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setActivePanel('none')
+                setRenameConfirmed(false)
+                setRenameSnapshot(null)
+              }}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activePanel === 'delete' && (
+        <div className="bg-red-950/40 border border-red-700 rounded-xl p-3 flex flex-col gap-3">
+          <p className="text-sm font-semibold text-red-100">
+            Delete “{resource.category}”?
+          </p>
+          <p className="text-xs text-red-200">
+            Current counts: <strong>{resource.total} total</strong> ·{' '}
+            <strong>{resource.available === null ? 'Not reported' : `${resource.available} available`}</strong>.
+          </p>
+          <p className="text-xs text-red-200">
+            Deleting removes this category and its reported availability from CareRoute and cannot be undone through the application.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={confirmDelete}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-red-700 hover:bg-red-600 text-white disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-red-400"
+            >
+              {isSaving ? 'Deleting…' : 'Confirm delete'}
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setActivePanel('none')}
               className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-40"
             >
               Cancel
@@ -505,6 +685,7 @@ function DashboardContent() {
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({})
   const [, setTick] = useState(0)
   const inFlightRef = useRef<Set<string>>(new Set())
+  const fetchSeqRef = useRef(0)
 
   useEffect(() => {
     const interval = setInterval(() => setTick((t) => t + 1), 60_000)
@@ -548,7 +729,9 @@ function DashboardContent() {
   }, [sessionExpired])
 
   const fetchResources = useCallback(async (hid: string) => {
+    const seq = ++fetchSeqRef.current
     const { data, error } = await supabase.from('resources').select(COLS).eq('hospital_id', hid)
+    if (seq !== fetchSeqRef.current) return
     if (error) {
       if (isAuthProblem(error)) return sessionExpired()
       setProfileError('Could not load bed counts. Check your connection and refresh.')
@@ -559,7 +742,21 @@ function DashboardContent() {
   }, [sessionExpired])
 
   useEffect(() => {
-    if (hospitalId) void fetchResources(hospitalId)
+    if (!hospitalId) return
+    void fetchResources(hospitalId)
+    const channel = supabase
+      .channel(`staff-resources-${hospitalId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'resources', filter: `hospital_id=eq.${hospitalId}` },
+        () => {
+          void fetchResources(hospitalId)
+        },
+      )
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
   }, [hospitalId, fetchResources])
 
   async function handleLogout() {
@@ -568,7 +765,7 @@ function DashboardContent() {
   }
 
   function mergeRows(rows: Resource[]) {
-    setResources((rs) => rs.map((r) => rows.find((n) => n.id === r.id) ?? r))
+    setResources((rs) => sortByCategoryOrder(rs.map((r) => rows.find((n) => n.id === r.id) ?? r)))
   }
 
   async function refreshSingleRow(resourceId: string): Promise<{ row: Resource | null; authFailed: boolean; netFailed: boolean }> {
@@ -588,7 +785,7 @@ function DashboardContent() {
 
   /** Save a conditional row update with optimistic concurrency control.
    *  The UPDATE only matches if id, updated_at, total, and available match the loaded row. */
-  async function commitRowUpdate(resource: Resource, patch: { available: number | null; total?: number }): Promise<boolean> {
+  async function commitRowUpdate(resource: Resource, patch: { available?: number | null; total?: number; category?: string }): Promise<boolean> {
     if (inFlightRef.current.has(resource.id)) return false
     inFlightRef.current.add(resource.id)
     setSaving((s) => ({ ...s, [resource.id]: true }))
@@ -611,7 +808,10 @@ function DashboardContent() {
 
       if (error) {
         if (isAuthProblem(error)) { sessionExpired(); return false }
-        if (error.code === '23514') {
+        if (error.code === '23505') {
+          if (hospitalId) await fetchResources(hospitalId)
+          setRowErrors((e) => ({ ...e, [resource.id]: 'That category name already exists for this hospital.' }))
+        } else if (error.code === '23514') {
           const refreshed = await refreshSingleRow(resource.id)
           const outcome = classifyConstraintFailureRefresh(refreshed, {
             capacityMismatch: CAPACITY_MISMATCH_MSG,
@@ -638,6 +838,7 @@ function DashboardContent() {
         return false
       }
 
+      fetchSeqRef.current += 1
       mergeRows(data as Resource[])
       setSavedIds((s) => ({ ...s, [resource.id]: true }))
       return true
@@ -673,6 +874,69 @@ function DashboardContent() {
       }
     }
     return commitRowUpdate(resource, { total, available })
+  }
+
+  async function renameCategory(resource: Resource, newCategory: string): Promise<boolean> {
+    const check = validateCategoryName(
+      newCategory,
+      resources.filter((r) => r.id !== resource.id).map((r) => r.category),
+    )
+    if (!check.ok) {
+      setRowErrors((e) => ({ ...e, [resource.id]: check.error }))
+      return false
+    }
+    return commitRowUpdate(resource, { category: check.category })
+  }
+
+  async function deleteCategory(resource: Resource): Promise<boolean> {
+    if (inFlightRef.current.has(resource.id)) return false
+    inFlightRef.current.add(resource.id)
+    setSaving((s) => ({ ...s, [resource.id]: true }))
+    setSavedIds((s) => ({ ...s, [resource.id]: false }))
+    setRowErrors((e) => { const ne = { ...e }; delete ne[resource.id]; return ne })
+
+    try {
+      let query = supabase
+        .from('resources')
+        .delete()
+        .eq('id', resource.id)
+        .eq('updated_at', resource.updated_at)
+        .eq('total', resource.total)
+
+      query = resource.available === null
+        ? query.is('available', null)
+        : query.eq('available', resource.available)
+
+      const { data, error } = await query.select('id')
+
+      if (error) {
+        if (isAuthProblem(error)) { sessionExpired(); return false }
+        setRowErrors((e) => ({ ...e, [resource.id]: NETWORK }))
+        return false
+      }
+
+      if (!data || data.length !== 1) {
+        const refreshed = await refreshSingleRow(resource.id)
+        const outcome = classifyZeroRowRefresh(resource, refreshed, {
+          conflict: CONFLICT_MSG,
+          network: NETWORK,
+          notSaved: NOT_SAVED,
+        })
+        if (outcome === 'auth') { sessionExpired(); return false }
+        setRowErrors((e) => ({ ...e, [resource.id]: outcome.message }))
+        return false
+      }
+
+      fetchSeqRef.current += 1
+      setResources((rs) => rs.filter((r) => r.id !== resource.id))
+      return true
+    } catch {
+      setRowErrors((e) => ({ ...e, [resource.id]: NETWORK }))
+      return false
+    } finally {
+      inFlightRef.current.delete(resource.id)
+      setSaving((s) => { const ns = { ...s }; delete ns[resource.id]; return ns })
+    }
   }
 
   /** Add a bed category that has no row yet (allowed only for this staff member's own hospital by RLS). */
@@ -715,6 +979,7 @@ function DashboardContent() {
         setRowErrors((e) => ({ ...e, [cleanCategory]: NOT_SAVED }))
         return false
       } else {
+        fetchSeqRef.current += 1
         setResources((rs) => sortByCategoryOrder([...rs, ...(data as Resource[])]))
         setSavedIds((s) => ({ ...s, [(data as Resource[])[0].id]: true }))
         return true
@@ -780,11 +1045,14 @@ function DashboardContent() {
         <BedRow
           key={r.id}
           resource={r}
+          existingCategories={resources.map((x) => x.category)}
           isSaving={!!saving[r.id]}
           error={rowErrors[r.id]}
           justSaved={!!savedIds[r.id]}
           onSetCount={setCount}
           onUpdateCapacity={updateCapacity}
+          onRenameCategory={renameCategory}
+          onDeleteCategory={deleteCategory}
         />
       ))}
 

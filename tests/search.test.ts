@@ -221,7 +221,7 @@ test('hospital form validation rejects bad input', () => {
 import {
   CONFLICT_MSG, CAPACITY_MISMATCH_MSG,
   classifyConstraintFailureRefresh, classifyZeroRowRefresh,
-  hasRowChanged, parseBedInt, validateBedCountUpdate, validateCapacityEdit, validateCategoryName, validateCategorySetup,
+  hasRowChanged, parseBedInt, validateBedCountUpdate, validateCapacityEdit, validateCategoryName, validateCategoryRename, validateCategorySetup,
 } from '../src/lib/staffValidation.ts'
 
 test('staff bed validation rejects negative, non-integer, and available > total', () => {
@@ -447,4 +447,114 @@ test('custom categories sort after standard categories, appear in active chips o
   const matRow = overview.beds.find((b) => b.category === 'Maternity')
   assert.deepEqual(matRow, { category: 'Maternity', total: 10, available: 4, hospitals: 1 })
   assert.equal(overview.beds.some((b) => b.category === 'Neonatal'), false) // demo excluded
+})
+
+test('validateCategoryRename allows case-only fixes, requires confirmation for non-NULL availability, and rejects duplicates', () => {
+  // Case-only fix allowed
+  assert.deepEqual(
+    validateCategoryRename('  ICU ', ['General', 'icu', 'Maternity'], 'icu', {
+      wasAvailableNull: false,
+      confirmedAvailable: true,
+    }),
+    { ok: true, category: 'ICU' },
+  )
+
+  // Valid rename to new name
+  assert.deepEqual(
+    validateCategoryRename('Maternity Ward', ['General', 'Maternity'], 'Maternity', {
+      wasAvailableNull: false,
+      confirmedAvailable: true,
+    }),
+    { ok: true, category: 'Maternity Ward' },
+  )
+
+  // Duplicate against another category rejected
+  assert.equal(
+    validateCategoryRename('general', ['General', 'Maternity'], 'Maternity', {
+      wasAvailableNull: false,
+      confirmedAvailable: true,
+    }).ok,
+    false,
+  )
+
+  // Missing confirmation when availability is non-NULL rejected
+  assert.equal(
+    validateCategoryRename('Maternity Ward', ['Maternity'], 'Maternity', {
+      wasAvailableNull: false,
+      confirmedAvailable: false,
+    }).ok,
+    false,
+  )
+
+  // NULL availability does not require confirmation
+  assert.deepEqual(
+    validateCategoryRename('Maternity Ward', ['Maternity'], 'Maternity', {
+      wasAvailableNull: true,
+      confirmedAvailable: false,
+    }),
+    { ok: true, category: 'Maternity Ward' },
+  )
+})
+
+test('clock-skew freshness: +15s ahead is fresh, >60s ahead is unknown, stale/demo remain excluded', () => {
+  const now = Date.now()
+  const plus15s = new Date(now + 15_000).toISOString()
+  const plus61s = new Date(now + 61_000).toISOString()
+  const staleAt = new Date(now - 125 * 60_000).toISOString()
+
+  assert.equal(getFreshness(plus15s, now), 'fresh')
+  assert.equal(formatRelativeTime(plus15s, now), 'just now')
+  assert.equal(getFreshness(plus61s, now), 'unknown')
+  assert.equal(formatRelativeTime(plus61s, now), null)
+  assert.equal(getFreshness(staleAt, now), 'stale')
+
+  const hs = [
+    H('h-15s', 'Clock Skew 15s', 13.338, 77.117),
+    H('h-61s', 'Future 61s', 13.338, 77.117),
+    H('h-stale', 'Stale', 13.338, 77.117),
+    H('h-demo', 'Demo', 13.338, 77.117),
+  ]
+  const rs: Resource[] = [
+    { ...R('h-15s', 'Maternity', 3), updated_at: plus15s, source: 'hospital_reported' },
+    { ...R('h-61s', 'Maternity', 3), updated_at: plus61s, source: 'hospital_reported' },
+    { ...R('h-stale', 'Maternity', 3), updated_at: staleAt, source: 'hospital_reported' },
+    { ...R('h-demo', 'Maternity', 3), updated_at: plus15s, source: 'demo' },
+  ]
+
+  const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'Maternity', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(filtered.items.map((h) => h.id), ['h-15s'])
+})
+
+test('applyResourceChange handles INSERT, UPDATE (rename), DELETE, and conflict detection catches concurrent rename', () => {
+  const r1: Resource = { ...R('h1', 'Maternity', 4, 'r-1'), updated_at: '2026-12-04T01:00:00Z' }
+  const afterInsert = applyResourceChange([], { eventType: 'INSERT', new: r1, old: {} })
+  assert.equal(afterInsert.length, 1)
+  assert.equal(afterInsert[0].category, 'Maternity')
+
+  const r1Renamed: Resource = { ...r1, category: 'Maternity Ward', updated_at: '2026-12-04T01:02:00Z' }
+  const afterUpdate = applyResourceChange(afterInsert, { eventType: 'UPDATE', new: r1Renamed, old: r1 })
+  assert.equal(afterUpdate.length, 1)
+  assert.equal(afterUpdate[0].category, 'Maternity Ward')
+
+  const afterDelete = applyResourceChange(afterUpdate, { eventType: 'DELETE', new: {}, old: { id: 'r-1' } })
+  assert.equal(afterDelete.length, 0)
+
+  // Concurrent rename or delete conflict
+  assert.equal(hasRowChanged(r1, r1Renamed), true)
+  assert.deepEqual(
+    classifyZeroRowRefresh(r1, { row: r1Renamed, authFailed: false, netFailed: false }, {
+      conflict: CONFLICT_MSG,
+      network: 'NET',
+      notSaved: 'NOT_SAVED',
+    }),
+    { message: CONFLICT_MSG },
+  )
+
+  // Rename panel snapshot check: detects concurrent changes to category, total, available, or updated_at
+  const snapshot = { id: 'r-1', updated_at: '2026-12-04T01:00:00Z', total: 10, available: 4, category: 'Maternity' }
+  assert.equal(hasRowChanged(snapshot, { ...snapshot }), false)
+  assert.equal(hasRowChanged(snapshot, { ...snapshot, category: 'Paediatric' }), true)
+  assert.equal(hasRowChanged(snapshot, { ...snapshot, total: 12 }), true)
+  assert.equal(hasRowChanged(snapshot, { ...snapshot, available: 3 }), true)
+  assert.equal(hasRowChanged(snapshot, { ...snapshot, available: null }), true)
 })

@@ -6,13 +6,14 @@ export const CAPACITY_MISMATCH_MSG =
   'Save rejected: available beds cannot exceed the hospital’s current total bed capacity. The latest capacity has been loaded.'
 
 export function hasRowChanged(
-  prev: { updated_at: string; total: number; available: number | null },
-  latest: { updated_at: string; total: number; available: number | null },
+  prev: { updated_at: string; total: number; available: number | null; category?: string },
+  latest: { updated_at: string; total: number; available: number | null; category?: string },
 ): boolean {
   return (
     prev.updated_at !== latest.updated_at ||
     prev.total !== latest.total ||
-    prev.available !== latest.available
+    prev.available !== latest.available ||
+    (prev.category !== undefined && latest.category !== undefined && prev.category !== latest.category)
   )
 }
 
@@ -32,8 +33,8 @@ export function classifyConstraintFailureRefresh<T>(
   return { message: messages.capacityMismatch }
 }
 
-export function classifyZeroRowRefresh<T extends { updated_at: string; total: number; available: number | null }>(
-  prev: { updated_at: string; total: number; available: number | null },
+export function classifyZeroRowRefresh<T extends { updated_at: string; total: number; available: number | null; category?: string }>(
+  prev: { updated_at: string; total: number; available: number | null; category?: string },
   refreshed: RefreshOutcome<T>,
   messages: { conflict: string; network: string; notSaved: string },
 ): 'auth' | { message: string } {
@@ -107,6 +108,31 @@ export function validateCategoryName(
     return { ok: false, error: `“${category}” is already listed for this hospital.` }
   }
   return { ok: true, category }
+}
+
+/** Validate renaming an existing bed category: excludes currentCategory from duplicate checks
+ *  so case-only fixes work, and requires confirmation when available is non-NULL. */
+export function validateCategoryRename(
+  raw: string,
+  existingCategories: string[],
+  currentCategory: string,
+  options: { wasAvailableNull: boolean; confirmedAvailable: boolean },
+): { ok: true; category: string } | { ok: false; error: string } {
+  const currentNorm = normalizeCategoryName(currentCategory).toLowerCase()
+  let excludedSelf = false
+  const others = existingCategories.filter((c) => {
+    if (!excludedSelf && normalizeCategoryName(c).toLowerCase() === currentNorm) {
+      excludedSelf = true
+      return false
+    }
+    return true
+  })
+  const nameCheck = validateCategoryName(raw, others)
+  if (!nameCheck.ok) return nameCheck
+  if (!options.wasAvailableNull && !options.confirmedAvailable) {
+    return { ok: false, error: 'Confirm that the available bed count is still accurate before renaming.' }
+  }
+  return nameCheck
 }
 
 /** Validate text inputs for setting up a new bed category row. */

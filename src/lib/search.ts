@@ -14,6 +14,7 @@ export type FreshnessStatus = 'fresh' | 'stale' | 'unknown'
 
 export const RADII_KM = [5, 10, 20, 50] as const
 export const STALE_MINUTES = 120
+export const MAX_FUTURE_SKEW_MS = 60_000
 export const UNCONFIRMED_CAPABILITY_LABEL = 'Not confirmed'
 
 export interface Hospital {
@@ -79,7 +80,8 @@ export function getFreshness(iso: string | null | undefined, now: number = Date.
   const ts = Date.parse(iso)
   if (!Number.isFinite(ts)) return 'unknown'
   const diffMs = now - ts
-  if (diffMs < 0) return 'unknown'
+  if (diffMs < -MAX_FUTURE_SKEW_MS) return 'unknown'
+  if (diffMs <= 0) return 'fresh'
   return Math.floor(diffMs / 60_000) > STALE_MINUTES ? 'stale' : 'fresh'
 }
 
@@ -89,9 +91,10 @@ export function isStale(iso: string | null | undefined, now: number = Date.now()
 
 export function formatRelativeTime(iso: string | null | undefined, now: number = Date.now()): string | null {
   if (getFreshness(iso, now) === 'unknown') return null
-  const mins = minutesSince(iso as string, now)
-  if (!Number.isFinite(mins) || mins < 0) return null
-  if (mins < 1) return 'just now'
+  const ts = Date.parse(iso as string)
+  const diffMs = now - ts
+  if (diffMs <= 60_000) return 'just now'
+  const mins = Math.floor(diffMs / 60_000)
   if (mins < 60) return `${mins} min ago`
   const h = Math.floor(mins / 60)
   const m = mins % 60
