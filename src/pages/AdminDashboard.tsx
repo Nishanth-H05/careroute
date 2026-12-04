@@ -47,7 +47,7 @@ function AdminContent() {
   const load = useCallback(async () => {
     const [h, r, s] = await Promise.all([
       supabase.from('hospitals').select('id, name, address, phone, lat, lng, verified').order('name'),
-      supabase.from('resources').select('id, hospital_id, category, available, total, updated_at, source'),
+      supabase.from('resources').select('id, hospital_id, category, kind, available, total, updated_at, source'),
       supabase.from('staff_profiles').select('hospital_id'),
     ])
     if (h.error || r.error || s.error) {
@@ -190,6 +190,24 @@ function AdminContent() {
           </table>
         </div>
       </section>
+
+      {o.equipment.length > 0 && (
+        <section aria-label="Equipment by type">
+          <h2 className="text-lg font-semibold mb-2">Reported equipment by type</h2>
+          <div className="overflow-x-auto bg-slate-900 border border-slate-800 rounded-2xl">
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-slate-400"><th className="p-3">Equipment</th><th className="p-3">Available</th><th className="p-3">Total</th><th className="p-3">Hospitals reporting</th></tr></thead>
+              <tbody>{o.equipment.map((eq) => (
+                <tr key={eq.category} className="border-t border-slate-800">
+                  <td className="p-3 font-medium">{eq.category}</td>
+                  <td className="p-3 tabular-nums text-cyan-300 font-semibold">{eq.available}</td>
+                  <td className="p-3 tabular-nums">{eq.total}</td>
+                  <td className="p-3 tabular-nums">{eq.hospitals}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section aria-label="Hospitals">
         <h2 className="text-lg font-semibold mb-2">Hospitals</h2>

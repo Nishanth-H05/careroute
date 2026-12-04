@@ -1,5 +1,5 @@
 // Pure admin overview maths (reporting status, bed totals) – no React/Supabase, unit-tested
-import { CATEGORIES, isStale, sortByCategoryOrder, type Hospital, type Resource } from './search.ts'
+import { CATEGORIES, isStale, normalizeKind, sortByCategoryOrder, type Hospital, type Resource } from './search.ts'
 
 export type ReportStatus = 'reporting' | 'stale' | 'demo_only' | 'unreported'
 
@@ -16,6 +16,7 @@ export interface Overview {
   counts: Record<ReportStatus, number>
   noStaff: number
   beds: { category: string; total: number; available: number; hospitals: number }[]
+  equipment: { category: string; total: number; available: number; hospitals: number }[]
 }
 
 /** Real = a number was actually reported and it is not placeholder demo data. */
@@ -42,15 +43,16 @@ export function buildOverview(
   const counts: Record<ReportStatus, number> = { reporting: 0, stale: 0, demo_only: 0, unreported: 0 }
   rows.forEach((r) => { counts[r.status]++ })
 
-  const extraCategories = [...new Set(resources.filter(isReal).map((r) => r.category))]
+  const realBedResources = resources.filter((r) => isReal(r) && normalizeKind(r.kind) === 'bed')
+  const extraBedCategories = [...new Set(realBedResources.map((r) => r.category))]
     .filter((c) => !(CATEGORIES as readonly string[]).includes(c))
-  const allCategories = [
+  const allBedCategories = [
     ...CATEGORIES,
-    ...sortByCategoryOrder(extraCategories.map((category) => ({ category }))).map((x) => x.category),
+    ...sortByCategoryOrder(extraBedCategories.map((category) => ({ category }))).map((x) => x.category),
   ]
 
-  const beds = allCategories.map((category) => {
-    const real = resources.filter((r) => r.category === category && isReal(r))
+  const beds = allBedCategories.map((category) => {
+    const real = realBedResources.filter((r) => r.category === category)
     return {
       category,
       total: real.reduce((s, r) => s + (r.total ?? 0), 0),
@@ -59,7 +61,21 @@ export function buildOverview(
     }
   })
 
-  return { rows, totalHospitals: hospitals.length, counts, noStaff: rows.filter((r) => r.staffCount === 0).length, beds }
+  const realEquipResources = resources.filter((r) => isReal(r) && normalizeKind(r.kind) === 'equipment')
+  const equipCategories = [...new Set(realEquipResources.map((r) => r.category))].sort(
+    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
+  )
+  const equipment = equipCategories.map((category) => {
+    const real = realEquipResources.filter((r) => r.category === category)
+    return {
+      category,
+      total: real.reduce((s, r) => s + (r.total ?? 0), 0),
+      available: real.reduce((s, r) => s + (r.available ?? 0), 0),
+      hospitals: new Set(real.map((r) => r.hospital_id)).size,
+    }
+  })
+
+  return { rows, totalHospitals: hospitals.length, counts, noStaff: rows.filter((r) => r.staffCount === 0).length, beds, equipment }
 }
 
 export interface HospitalForm { name: string; address: string; phone: string; lat: string; lng: string }

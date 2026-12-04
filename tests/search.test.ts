@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   searchHospitals, applyResourceChange, haversineKm, isStale, normalizeSource, hasRealReports,
   getFreshness, formatRelativeTime, getServiceCapabilityStatus, UNCONFIRMED_CAPABILITY_LABEL, STALE_MINUTES,
-  sortByCategoryOrder, getActiveFilterCategories,
+  sortByCategoryOrder, getActiveFilterCategories, EQUIPMENT_PRESETS, normalizeKind,
   type Hospital, type Resource,
 } from '../src/lib/search.ts'
 
@@ -626,4 +626,51 @@ test('24-hour staff confirmation preserves counts and rejects concurrent updates
     ),
     { message: CONFLICT_MSG },
   )
+})
+
+test('equipment kind handling: normalizeKind, presets exclude CPR, excluded from bed filters and bed totals, cross-kind name uniqueness', () => {
+  assert.equal(normalizeKind(undefined), 'bed')
+  assert.equal(normalizeKind(null), 'bed')
+  assert.equal(normalizeKind('bed'), 'bed')
+  assert.equal(normalizeKind('equipment'), 'equipment')
+
+  assert.deepEqual([...EQUIPMENT_PRESETS], [
+    'Ventilator',
+    'Oxygen cylinder',
+    'Defibrillator',
+    'Cardiac monitor',
+    'Suction machine',
+    'Infusion pump',
+    'ECG machine',
+    'Ambulance',
+  ])
+  assert.ok(!EQUIPMENT_PRESETS.some((p) => p.toLowerCase().includes('cpr')))
+
+  const now = Date.now()
+  const freshAt = new Date(now - 10 * 60_000).toISOString()
+  const hs = [H('h-eq', 'Equip Hospital', 13.338, 77.117)]
+  const rs: Resource[] = [
+    { ...R('h-eq', 'General', 4), kind: 'bed', updated_at: freshAt },
+    { ...R('h-eq', 'Ventilator', 3), kind: 'equipment', updated_at: freshAt },
+    { ...R('h-eq', 'ICU', 2), updated_at: freshAt }, // missing kind defaults to 'bed'
+  ]
+
+  // Equipment never appears in bed filter chips
+  const chips = getActiveFilterCategories(rs, now)
+  assert.ok(!chips.includes('Ventilator'))
+
+  // Bed search by equipment name does not match equipment rows
+  const ventSearch = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'Ventilator', query: '', minRadiusIdx: 0, now })
+  assert.equal(ventSearch.items.length, 0)
+
+  // Admin overview keeps beds and equipment totals separate
+  const overview = buildOverview(hs, rs, ['h-eq'], now)
+  assert.equal(overview.beds.find((b) => b.category === 'General')?.available, 4)
+  assert.equal(overview.beds.find((b) => b.category === 'ICU')?.available, 2)
+  assert.ok(!overview.beds.some((b) => b.category === 'Ventilator'))
+  assert.deepEqual(overview.equipment, [{ category: 'Ventilator', total: 10, available: 3, hospitals: 1 }])
+
+  // Cross-kind case-insensitive name uniqueness
+  assert.equal(validateCategoryName('ventilator', ['General', 'Ventilator']).ok, false)
+  assert.equal(validateCategoryName('icu', ['ICU', 'Ventilator']).ok, false)
 })

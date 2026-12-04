@@ -8,9 +8,24 @@ export const CUSTOM_CATEGORY_PRESETS = [
   'Emergency observation',
   'Dialysis',
 ] as const
+export const EQUIPMENT_PRESETS = [
+  'Ventilator',
+  'Oxygen cylinder',
+  'Defibrillator',
+  'Cardiac monitor',
+  'Suction machine',
+  'Infusion pump',
+  'ECG machine',
+  'Ambulance',
+] as const
+export type ResourceKind = 'bed' | 'equipment'
 export type CategoryFilter = 'All' | (string & {})
 export type SourceKey = 'demo' | 'hospital_reported' | 'hospital_confirmed' | 'unknown'
 export type FreshnessStatus = 'fresh' | 'stale' | 'unknown'
+
+export function normalizeKind(kind: string | null | undefined): ResourceKind {
+  return kind === 'equipment' ? 'equipment' : 'bed'
+}
 
 export const RADII_KM = [5, 10, 20, 50] as const
 export const STALE_MINUTES = 1440
@@ -31,6 +46,7 @@ export interface Resource {
   id: string
   hospital_id: string
   category: string
+  kind?: ResourceKind | null
   available: number | null
   total: number | null
   updated_at: string
@@ -125,6 +141,7 @@ export function sortByCategoryOrder<T extends { category: string }>(rows: T[]): 
 export function getActiveFilterCategories(resources: Resource[], now: number = Date.now()): CategoryFilter[] {
   const custom = new Map<string, string>()
   for (const r of resources) {
+    if (normalizeKind(r.kind) !== 'bed') continue
     if (CATEGORIES.includes(r.category as BedCategory)) continue
     if (normalizeSource(r.source) === 'demo') continue
     if (r.available == null || r.available < 0) continue
@@ -208,6 +225,7 @@ export function searchHospitals(input: SearchInput): SearchResult {
     if (category === 'All') return true
     return h.resources.some(
       (x) =>
+        normalizeKind(x.kind) === 'bed' &&
         x.category === category &&
         normalizeSource(x.source) !== 'demo' &&
         x.available != null &&

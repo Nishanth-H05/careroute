@@ -14,6 +14,7 @@ import {
   getFreshness,
   getServiceCapabilityStatus,
   hasRealReports,
+  normalizeKind,
   normalizeSource,
   searchHospitals,
   sortByCategoryOrder,
@@ -26,7 +27,7 @@ import {
 } from '../lib/search'
 
 const HOSPITAL_COLS = 'id, name, address, phone, lat, lng, verified'
-const RESOURCE_COLS = 'id, hospital_id, category, available, total, updated_at, source'
+const RESOURCE_COLS = 'id, hospital_id, category, kind, available, total, updated_at, source'
 
 const SOURCE_CONFIG: Record<SourceKey, { label: string; className: string }> = {
   demo: { label: 'Demo data', className: 'bg-slate-100 text-slate-600 border-slate-300' },
@@ -59,7 +60,7 @@ function mapsByNameHref(h: Hospital): string {
 
 // ── Bed row ────────────────────────────────────────────────────────────────────
 
-function BedRow({ category, res, highlight, now }: { category: string; res: Resource | undefined; highlight: boolean; now: number }) {
+function BedRow({ category, res, highlight, now, unit = 'beds' }: { category: string; res: Resource | undefined; highlight: boolean; now: number; unit?: 'beds' | 'units' }) {
   const src = normalizeSource(res?.source)
   const cfg = SOURCE_CONFIG[src]
   const unreported = !res || res.available == null
@@ -112,7 +113,7 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
               {res.available}
             </span>
             <span className="text-sm font-medium text-slate-700">
-              available{res.total != null ? ` of ${res.total} beds` : ' beds'}
+              available{res.total != null ? ` of ${res.total} ${unit}` : ` ${unit}`}
               {res.available === 0 && <span className="font-normal text-slate-600"> – none reported free</span>}
             </span>
           </div>
@@ -164,6 +165,8 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
 
 function HospitalCard({ hospital, category, now }: { hospital: HospitalView; category: CategoryFilter; now: number }) {
   const orderedResources = sortByCategoryOrder(hospital.resources)
+  const bedResources = orderedResources.filter((r) => normalizeKind(r.kind) === 'bed')
+  const equipmentResources = orderedResources.filter((r) => normalizeKind(r.kind) === 'equipment')
 
   return (
     <li className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm">
@@ -227,9 +230,10 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
           Service capability: <span className="font-semibold text-slate-900">{getServiceCapabilityStatus(hospital)}</span>
         </p>
 
-        {orderedResources.length > 0 ? (
+        <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Beds</p>
+        {bedResources.length > 0 ? (
           <ul className="flex flex-col gap-1.5" aria-label={`Bed availability for ${hospital.name}`}>
-            {orderedResources.map((res) => (
+            {bedResources.map((res) => (
               <BedRow
                 key={res.id}
                 category={res.category}
@@ -241,6 +245,25 @@ function HospitalCard({ hospital, category, now }: { hospital: HospitalView; cat
           </ul>
         ) : (
           <p className="text-sm text-slate-600 italic">Not reported – call to ask</p>
+        )}
+
+        {equipmentResources.length > 0 && (
+          <div className="mt-2 pt-2 border-t border-slate-100 flex flex-col gap-1.5">
+            <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Equipment</p>
+            <p className="text-xs text-slate-500">Reported equipment availability - phone the hospital to confirm.</p>
+            <ul className="flex flex-col gap-1.5" aria-label={`Equipment availability for ${hospital.name}`}>
+              {equipmentResources.map((res) => (
+                <BedRow
+                  key={res.id}
+                  category={res.category}
+                  res={res}
+                  highlight={false}
+                  now={now}
+                  unit="units"
+                />
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </li>

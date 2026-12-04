@@ -9,11 +9,14 @@ import RequireAuth from '../components/RequireAuth'
 import {
   CATEGORIES,
   CUSTOM_CATEGORY_PRESETS,
+  EQUIPMENT_PRESETS,
   STALE_MINUTES,
   isStale,
   minutesSince,
+  normalizeKind,
   normalizeSource,
   sortByCategoryOrder,
+  type ResourceKind,
 } from '../lib/search'
 import {
   CAPACITY_MISMATCH_MSG,
@@ -34,13 +37,14 @@ interface Resource {
   id: string
   hospital_id: string
   category: string
+  kind?: ResourceKind | null
   available: number | null
   total: number
   updated_at: string
   source: string | null
 }
 
-const COLS = 'id, hospital_id, category, available, total, updated_at, source'
+const COLS = 'id, hospital_id, category, kind, available, total, updated_at, source'
 
 function timeAgo(iso: string): string {
   const mins = minutesSince(iso)
@@ -585,13 +589,16 @@ function SetupRow({ category, busy, error, onCreate }: {
 
 const OTHER_OPTION = '__other__'
 
-function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreate }: {
+function CustomCategorySetup({ kind = 'bed', existingCategories, savingMap, rowErrors, onCreate }: {
+  kind?: ResourceKind
   existingCategories: string[]
   savingMap: Record<string, boolean>
   rowErrors: Record<string, string>
-  onCreate: (category: string, total: number, available: number) => Promise<boolean>
+  onCreate: (category: string, total: number, available: number, kind: ResourceKind) => Promise<boolean>
 }) {
-  const [selected, setSelected] = useState<string>(CUSTOM_CATEGORY_PRESETS[0])
+  const isEquip = kind === 'equipment'
+  const presets: readonly string[] = isEquip ? EQUIPMENT_PRESETS : CUSTOM_CATEGORY_PRESETS
+  const [selected, setSelected] = useState<string>(presets[0])
   const [customName, setCustomName] = useState('')
   const [total, setTotal] = useState('')
   const [avail, setAvail] = useState('')
@@ -609,7 +616,7 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
 
   async function handleAdd() {
     if (!nameValidation.ok || !countValidation.ok || busy) return
-    const ok = await onCreate(nameValidation.category, countValidation.total, countValidation.available)
+    const ok = await onCreate(nameValidation.category, countValidation.total, countValidation.available, kind)
     if (ok) {
       setCustomName('')
       setTotal('')
@@ -620,22 +627,28 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
   return (
     <div className="bg-slate-900/60 border border-dashed border-cyan-800 rounded-2xl p-4 flex flex-col gap-3">
       <div>
-        <h2 className="text-slate-100 font-semibold text-lg">Add another bed category</h2>
+        <h2 className="text-slate-100 font-semibold text-lg">
+          {isEquip ? 'Add equipment' : 'Add another bed category'}
+        </h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          Add hospital-specific wards or units (e.g. Maternity, Paediatric, Dialysis) or enter a custom name.
+          {isEquip
+            ? 'Add hospital equipment (e.g. Ventilator, Oxygen cylinder, Ambulance) or enter a custom equipment name.'
+            : 'Add hospital-specific wards or units (e.g. Maternity, Paediatric, Dialysis) or enter a custom name.'}
         </p>
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="custom-cat-select" className="text-xs text-slate-400 font-medium">Category</label>
+        <label htmlFor={`custom-cat-select-${kind}`} className="text-xs text-slate-400 font-medium">
+          {isEquip ? 'Equipment' : 'Category'}
+        </label>
         <select
-          id="custom-cat-select"
+          id={`custom-cat-select-${kind}`}
           value={selected}
           onChange={(e) => setSelected(e.target.value)}
           disabled={busy}
           className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
         >
-          {CUSTOM_CATEGORY_PRESETS.map((preset) => {
+          {presets.map((preset) => {
             const exists = existingCategories.some((c) => c.trim().toLowerCase() === preset.toLowerCase())
             return (
               <option key={preset} value={preset}>
@@ -649,16 +662,16 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
 
       {selected === OTHER_OPTION && (
         <div className="flex flex-col gap-1">
-          <label htmlFor="custom-cat-name" className="text-xs text-slate-400 font-medium">
-            Custom category name (2–60 characters)
+          <label htmlFor={`custom-cat-name-${kind}`} className="text-xs text-slate-400 font-medium">
+            {isEquip ? 'Custom equipment name (2–60 characters)' : 'Custom category name (2–60 characters)'}
           </label>
           <input
-            id="custom-cat-name"
+            id={`custom-cat-name-${kind}`}
             type="text"
             maxLength={80}
             value={customName}
             onChange={(e) => setCustomName(e.target.value)}
-            placeholder="e.g. Burns Unit"
+            placeholder={isEquip ? 'e.g. CPAP machine' : 'e.g. Burns Unit'}
             disabled={busy}
             className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
           />
@@ -667,9 +680,11 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
 
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1">
-          <label htmlFor="custom-cat-total" className="text-xs text-slate-400 font-medium">Total beds</label>
+          <label htmlFor={`custom-cat-total-${kind}`} className="text-xs text-slate-400 font-medium">
+            {isEquip ? 'Total units' : 'Total beds'}
+          </label>
           <input
-            id="custom-cat-total"
+            id={`custom-cat-total-${kind}`}
             type="text"
             inputMode="numeric"
             value={total}
@@ -679,9 +694,11 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label htmlFor="custom-cat-avail" className="text-xs text-slate-400 font-medium">Free right now</label>
+          <label htmlFor={`custom-cat-avail-${kind}`} className="text-xs text-slate-400 font-medium">
+            {isEquip ? 'Available units' : 'Free right now'}
+          </label>
           <input
-            id="custom-cat-avail"
+            id={`custom-cat-avail-${kind}`}
             type="text"
             inputMode="numeric"
             value={avail}
@@ -702,7 +719,7 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
         disabled={!canSubmit}
         className="min-h-12 px-5 rounded-xl font-semibold text-sm bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500"
       >
-        {busy ? 'Saving…' : nameValidation.ok ? `Add ${nameValidation.category} beds` : 'Add bed category'}
+        {busy ? 'Saving…' : nameValidation.ok ? `Add ${nameValidation.category}` : isEquip ? 'Add equipment' : 'Add bed category'}
       </button>
     </div>
   )
@@ -717,6 +734,7 @@ function DashboardContent() {
   const [ownerMode, setOwnerMode] = useState(false)
   const [hospitalId, setHospitalId] = useState<string | null>(null)
   const [hospitalName, setHospitalName] = useState('')
+  const [activeTab, setActiveTab] = useState<ResourceKind>('bed')
   const [resources, setResources] = useState<Resource[]>([])
   const [loading, setLoading] = useState(true)
   const [profileError, setProfileError] = useState<string | null>(null)
@@ -1034,8 +1052,13 @@ function DashboardContent() {
     }
   }
 
-  /** Add a bed category that has no row yet (allowed only for this staff member's own hospital by RLS). */
-  async function createCategory(category: string, total: number, available: number): Promise<boolean> {
+  /** Add a bed category or equipment item (allowed for this hospital by RLS). */
+  async function createCategory(
+    category: string,
+    total: number,
+    available: number,
+    kind: ResourceKind = 'bed',
+  ): Promise<boolean> {
     if (!hospitalId) return false
     const nameCheck = validateCategoryName(category, resources.map((r) => r.category))
     if (!nameCheck.ok) {
@@ -1057,13 +1080,13 @@ function DashboardContent() {
     try {
       const { data, error } = await supabase
         .from('resources')
-        .insert({ hospital_id: hospitalId, category: cleanCategory, total, available })
+        .insert({ hospital_id: hospitalId, category: cleanCategory, kind, total, available })
         .select(COLS)
       if (error) {
         if (isAuthProblem(error)) { sessionExpired(); return false }
         if (error.code === '23505') {
           await fetchResources(hospitalId)
-          setRowErrors((e) => ({ ...e, [cleanCategory]: `${cleanCategory} already existed — refreshed your bed counts.` }))
+          setRowErrors((e) => ({ ...e, [cleanCategory]: `${cleanCategory} already exists for this hospital (names must be unique across beds and equipment) — refreshed your counts.` }))
         } else if (error.code === '23514') {
           setRowErrors((e) => ({ ...e, [cleanCategory]: CAPACITY_MISMATCH_MSG }))
         } else {
@@ -1088,9 +1111,13 @@ function DashboardContent() {
     }
   }
 
+  const bedResources = resources.filter((r) => normalizeKind(r.kind) === 'bed')
+  const equipmentResources = resources.filter((r) => normalizeKind(r.kind) === 'equipment')
+  const visibleResources = activeTab === 'bed' ? bedResources : equipmentResources
+
   const reportedRows = resources.filter((r) => r.available !== null)
   const unreportedCategories = [
-    ...resources.filter((r) => r.available === null).map((r) => r.category),
+    ...bedResources.filter((r) => r.available === null).map((r) => r.category),
     ...CATEGORIES.filter((c) => !resources.some((r) => r.category.toLowerCase() === c.toLowerCase())),
   ]
   const newest = reportedRows.length
@@ -1152,7 +1179,34 @@ function DashboardContent() {
       )}
       {loading && <p className="text-slate-400 text-sm">Loading bed counts…</p>}
 
-      {!loading && hospitalId && unreportedCategories.length > 0 && (
+      {!loading && hospitalId && (
+        <div role="tablist" aria-label="Resource type" className="grid grid-cols-2 gap-2 bg-slate-900 border border-slate-800 p-1.5 rounded-2xl">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'bed'}
+            onClick={() => setActiveTab('bed')}
+            className={`min-h-11 rounded-xl text-sm font-semibold transition-colors ${
+              activeTab === 'bed' ? 'bg-cyan-700 text-white' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            Beds ({bedResources.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'equipment'}
+            onClick={() => setActiveTab('equipment')}
+            className={`min-h-11 rounded-xl text-sm font-semibold transition-colors ${
+              activeTab === 'equipment' ? 'bg-cyan-700 text-white' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            Equipment ({equipmentResources.length})
+          </button>
+        </div>
+      )}
+
+      {!loading && hospitalId && activeTab === 'bed' && unreportedCategories.length > 0 && (
         <p role="status" className="text-amber-200 text-sm bg-amber-950/50 border border-amber-700 rounded-xl px-4 py-3 w-full">
           Not yet reported: <span className="font-semibold">{unreportedCategories.join(', ')}</span>
         </p>
@@ -1164,7 +1218,7 @@ function DashboardContent() {
         </p>
       )}
 
-      {!loading && hospitalId && resources.map((r) => (
+      {!loading && hospitalId && visibleResources.map((r) => (
         <BedRow
           key={r.id}
           resource={r}
@@ -1180,12 +1234,14 @@ function DashboardContent() {
         />
       ))}
 
-      {!loading && hospitalId && missing.map((c) => (
-        <SetupRow key={c} category={c} busy={!!saving[c]} error={rowErrors[c]} onCreate={createCategory} />
+      {!loading && hospitalId && activeTab === 'bed' && missing.map((c) => (
+        <SetupRow key={c} category={c} busy={!!saving[c]} error={rowErrors[c]} onCreate={(cat, t, a) => createCategory(cat, t, a, 'bed')} />
       ))}
 
       {!loading && hospitalId && (
         <CustomCategorySetup
+          key={activeTab}
+          kind={activeTab}
           existingCategories={resources.map((r) => r.category)}
           savingMap={saving}
           rowErrors={rowErrors}
