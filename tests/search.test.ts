@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   searchHospitals, applyResourceChange, haversineKm, isStale, normalizeSource, hasRealReports,
   getFreshness, formatRelativeTime, getServiceCapabilityStatus, UNCONFIRMED_CAPABILITY_LABEL, STALE_MINUTES,
+  sortByCategoryOrder, getActiveFilterCategories,
   type Hospital, type Resource,
 } from '../src/lib/search.ts'
 
@@ -220,7 +221,7 @@ test('hospital form validation rejects bad input', () => {
 import {
   CONFLICT_MSG, CAPACITY_MISMATCH_MSG,
   classifyConstraintFailureRefresh, classifyZeroRowRefresh,
-  hasRowChanged, parseBedInt, validateBedCountUpdate, validateCategorySetup,
+  hasRowChanged, parseBedInt, validateBedCountUpdate, validateCapacityEdit, validateCategoryName, validateCategorySetup,
 } from '../src/lib/staffValidation.ts'
 
 test('staff bed validation rejects negative, non-integer, and available > total', () => {
@@ -329,4 +330,121 @@ test('timestamp freshness classification, category filtering, All view, and rela
 
   const all = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'All', query: '', minRadiusIdx: 0, now })
   assert.equal(all.items.length, 6)
+})
+
+test('validateCapacityEdit handles valid correction, confirmation, bounds, NULL availability, and rejects bad input', () => {
+  // Valid total correction with non-NULL availability and confirmation
+  assert.deepEqual(
+    validateCapacityEdit('25', '6', { wasAvailableNull: false, confirmedAvailable: true }),
+    { ok: true, total: 25, available: 6 },
+  )
+
+  // Missing explicit confirmation when availability is non-NULL must be rejected
+  assert.equal(
+    validateCapacityEdit('25', '6', { wasAvailableNull: false, confirmedAvailable: false }).ok,
+    false,
+  )
+
+  // Total below available must be rejected (never silently reduced)
+  assert.equal(
+    validateCapacityEdit('5', '6', { wasAvailableNull: false, confirmedAvailable: true }).ok,
+    false,
+  )
+
+  // Negative, decimal, and > 9999 values rejected
+  assert.equal(validateCapacityEdit('-1', '0', { wasAvailableNull: false, confirmedAvailable: true }).ok, false)
+  assert.equal(validateCapacityEdit('10', '-1', { wasAvailableNull: false, confirmedAvailable: true }).ok, false)
+  assert.equal(validateCapacityEdit('10.5', '2', { wasAvailableNull: false, confirmedAvailable: true }).ok, false)
+  assert.equal(validateCapacityEdit('10', '2.5', { wasAvailableNull: false, confirmedAvailable: true }).ok, false)
+  assert.equal(validateCapacityEdit('10000', '2', { wasAvailableNull: false, confirmedAvailable: true }).ok, false)
+
+  // NULL availability preserved when available is blank (no confirmation required)
+  assert.deepEqual(
+    validateCapacityEdit('30', '', { wasAvailableNull: true, confirmedAvailable: false }),
+    { ok: true, total: 30, available: null },
+  )
+
+  // Non-NULL availability cannot be silently cleared to blank
+  assert.equal(
+    validateCapacityEdit('30', '', { wasAvailableNull: false, confirmedAvailable: true }).ok,
+    false,
+  )
+
+  // Concurrent capacity/timestamp change triggers conflict classification
+  const prev = { updated_at: '2026-12-03T10:00:00Z', total: 20, available: 5 }
+  const remoteChanged = { updated_at: '2026-12-03T10:01:00Z', total: 18, available: 5 }
+  assert.equal(hasRowChanged(prev, remoteChanged), true)
+  assert.deepEqual(
+    classifyZeroRowRefresh(prev, { row: remoteChanged, authFailed: false, netFailed: false }, {
+      conflict: CONFLICT_MSG,
+      network: 'NET',
+      notSaved: 'NOT_SAVED',
+    }),
+    { message: CONFLICT_MSG },
+  )
+})
+
+test('validateCategoryName trims, collapses whitespace, enforces 2-60 chars, and blocks case-insensitive duplicates', () => {
+  assert.deepEqual(validateCategoryName('  Maternity  ', ['General', 'ICU']), { ok: true, category: 'Maternity' })
+  assert.deepEqual(validateCategoryName('Emergency   observation', ['General']), { ok: true, category: 'Emergency observation' })
+
+  // Blank, <2 chars, >60 chars
+  assert.equal(validateCategoryName('', []).ok, false)
+  assert.equal(validateCategoryName('   ', []).ok, false)
+  assert.equal(validateCategoryName('A', []).ok, false)
+  assert.equal(validateCategoryName('X'.repeat(61), []).ok, false)
+  assert.equal(validateCategoryName('X'.repeat(60), []).ok, true)
+
+  // Case-insensitive & whitespace duplicates
+  assert.equal(validateCategoryName('maternity', ['Maternity']).ok, false)
+  assert.equal(validateCategoryName('  icu ', ['ICU']).ok, false)
+  assert.equal(validateCategoryName('emergency  observation', ['Emergency observation']).ok, false)
+})
+
+test('custom categories sort after standard categories, appear in active chips only when fresh > 0, and do not imply capability', () => {
+  const now = Date.now()
+  const freshAt = new Date(now - 10 * 60_000).toISOString()
+  const staleAt = new Date(now - 180 * 60_000).toISOString()
+
+  const sorted = sortByCategoryOrder([
+    { category: 'Paediatric' },
+    { category: 'ICU' },
+    { category: 'Dialysis' },
+    { category: 'General' },
+    { category: 'Maternity' },
+    { category: 'Special' },
+  ])
+  assert.deepEqual(sorted.map((x) => x.category), ['General', 'Special', 'ICU', 'Dialysis', 'Maternity', 'Paediatric'])
+
+  const hMat = { ...H('h-mat', 'Maternity Care', 13.338, 77.117), verified: true }
+  const hStale = H('h-stale', 'Stale Dialysis', 13.338, 77.117)
+  const hDemo = H('h-demo', 'Demo Neonatal', 13.338, 77.117)
+  const rs: Resource[] = [
+    { ...R('h-mat', 'Maternity', 4), updated_at: freshAt, source: 'hospital_reported' },
+    { ...R('h-mat', 'General', 5), updated_at: freshAt, source: 'hospital_reported' },
+    { ...R('h-stale', 'Dialysis', 3), updated_at: staleAt, source: 'hospital_reported' },
+    { ...R('h-demo', 'Neonatal', 2), updated_at: freshAt, source: 'demo' },
+  ]
+
+  // Only fresh, non-demo, > 0 custom categories are added to filter chips
+  assert.deepEqual(
+    getActiveFilterCategories(rs, now),
+    ['All', 'General', 'Semi-special', 'Special', 'ICU', 'Maternity'],
+  )
+
+  // Filtering by custom category works, while standard categories still work
+  const matOnly = searchHospitals({ hospitals: [hMat, hStale, hDemo], resources: rs, origin, category: 'Maternity', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(matOnly.items.map((h) => h.id), ['h-mat'])
+
+  const genOnly = searchHospitals({ hospitals: [hMat, hStale, hDemo], resources: rs, origin, category: 'General', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(genOnly.items.map((h) => h.id), ['h-mat'])
+
+  // Custom categories never imply verified medical capability
+  assert.equal(getServiceCapabilityStatus(hMat), UNCONFIRMED_CAPABILITY_LABEL)
+
+  // Admin stats include custom categories alongside standard categories
+  const overview = buildOverview([hMat, hStale, hDemo], rs, [], now)
+  const matRow = overview.beds.find((b) => b.category === 'Maternity')
+  assert.deepEqual(matRow, { category: 'Maternity', total: 10, available: 4, hospitals: 1 })
+  assert.equal(overview.beds.some((b) => b.category === 'Neonatal'), false) // demo excluded
 })

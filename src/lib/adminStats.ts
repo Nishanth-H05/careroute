@@ -1,5 +1,5 @@
 // Pure admin overview maths (reporting status, bed totals) – no React/Supabase, unit-tested
-import { CATEGORIES, isStale, type Hospital, type Resource } from './search.ts'
+import { CATEGORIES, isStale, sortByCategoryOrder, type Hospital, type Resource } from './search.ts'
 
 export type ReportStatus = 'reporting' | 'stale' | 'demo_only' | 'unreported'
 
@@ -42,7 +42,14 @@ export function buildOverview(
   const counts: Record<ReportStatus, number> = { reporting: 0, stale: 0, demo_only: 0, unreported: 0 }
   rows.forEach((r) => { counts[r.status]++ })
 
-  const beds = CATEGORIES.map((category) => {
+  const extraCategories = [...new Set(resources.filter(isReal).map((r) => r.category))]
+    .filter((c) => !(CATEGORIES as readonly string[]).includes(c))
+  const allCategories = [
+    ...CATEGORIES,
+    ...sortByCategoryOrder(extraCategories.map((category) => ({ category }))).map((x) => x.category),
+  ]
+
+  const beds = allCategories.map((category) => {
     const real = resources.filter((r) => r.category === category && isReal(r))
     return {
       category,

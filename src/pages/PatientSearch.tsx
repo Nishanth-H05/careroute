@@ -5,17 +5,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
-  CATEGORIES,
   TOWNS,
   RADII_KM,
   STALE_MINUTES,
   applyResourceChange,
   formatRelativeTime,
+  getActiveFilterCategories,
   getFreshness,
   getServiceCapabilityStatus,
   hasRealReports,
   normalizeSource,
   searchHospitals,
+  sortByCategoryOrder,
   type CategoryFilter,
   type Hospital,
   type HospitalView,
@@ -24,7 +25,6 @@ import {
   type SourceKey,
 } from '../lib/search'
 
-const FILTER_CHIPS: CategoryFilter[] = ['All', ...CATEGORIES]
 const HOSPITAL_COLS = 'id, name, address, phone, lat, lng, verified'
 const RESOURCE_COLS = 'id, hospital_id, category, available, total, updated_at, source'
 
@@ -163,9 +163,7 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
 // ── Hospital card ──────────────────────────────────────────────────────────────
 
 function HospitalCard({ hospital, category, now }: { hospital: HospitalView; category: CategoryFilter; now: number }) {
-  const orderedResources = CATEGORIES
-    .map((c) => hospital.resources.find((r) => r.category === c))
-    .filter((r): r is Resource => Boolean(r))
+  const orderedResources = sortByCategoryOrder(hospital.resources)
 
   return (
     <li className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm">
@@ -368,7 +366,8 @@ export default function PatientSearch() {
   }
 
   const anyRealReports = hasRealReports(resources)
-  const effectiveCategory: CategoryFilter = anyRealReports ? category : 'All'
+  const filterChips = useMemo(() => getActiveFilterCategories(resources, now), [resources, now])
+  const effectiveCategory: CategoryFilter = anyRealReports && filterChips.includes(category) ? category : 'All'
 
   const result = useMemo(
     () => searchHospitals({ hospitals, resources, origin, category: effectiveCategory, query, minRadiusIdx, now }),
@@ -500,7 +499,7 @@ export default function PatientSearch() {
               Show hospitals with beds free in
             </p>
             <div role="group" aria-labelledby="chips-label" className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-              {FILTER_CHIPS.map((chip) => {
+              {filterChips.map((chip) => {
                 const active = effectiveCategory === chip
                 const disabled = !anyRealReports && chip !== 'All'
                 return (

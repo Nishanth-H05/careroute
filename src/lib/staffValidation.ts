@@ -53,6 +53,10 @@ export type SetupValidationResult =
   | { ok: true; total: number; available: number }
   | { ok: false; error: string }
 
+export type CapacityEditValidationResult =
+  | { ok: true; total: number; available: number | null }
+  | { ok: false; error: string }
+
 /** Strict whole-number parser: "3" ok, "3.5", "-1", "1e3", "" and " " are rejected. */
 export function parseBedInt(text: string, max: number = MAX_BEDS): number | null {
   const trimmed = text.trim()
@@ -78,6 +82,33 @@ export function validateBedCountUpdate(available: number, total: number): Valida
   return { ok: true }
 }
 
+/** Normalize a custom or standard bed category name by trimming and collapsing whitespace. */
+export function normalizeCategoryName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ')
+}
+
+/** Validate a bed category name: trimmed, 2–60 chars, non-blank, no case-insensitive duplicate. */
+export function validateCategoryName(
+  raw: string,
+  existingCategories: string[],
+): { ok: true; category: string } | { ok: false; error: string } {
+  const category = normalizeCategoryName(raw)
+  if (category.length === 0) {
+    return { ok: false, error: 'Enter a bed category name.' }
+  }
+  if (category.length < 2) {
+    return { ok: false, error: 'Category name must be at least 2 characters.' }
+  }
+  if (category.length > 60) {
+    return { ok: false, error: 'Category name must be 60 characters or fewer.' }
+  }
+  const lower = category.toLowerCase()
+  if (existingCategories.some((c) => normalizeCategoryName(c).toLowerCase() === lower)) {
+    return { ok: false, error: `“${category}” is already listed for this hospital.` }
+  }
+  return { ok: true, category }
+}
+
 /** Validate text inputs for setting up a new bed category row. */
 export function validateCategorySetup(totalText: string, availableText: string): SetupValidationResult {
   const tTrim = totalText.trim()
@@ -95,5 +126,41 @@ export function validateCategorySetup(totalText: string, availableText: string):
   }
   const check = validateBedCountUpdate(available, total)
   if (!check.ok) return check
+  return { ok: true, total, available }
+}
+
+/** Validate inline capacity edits (total + available), preserving NULL availability when unset
+ *  and requiring explicit confirmation whenever a non-NULL availability count is saved. */
+export function validateCapacityEdit(
+  totalText: string,
+  availableText: string,
+  options: { wasAvailableNull: boolean; confirmedAvailable: boolean },
+): CapacityEditValidationResult {
+  const tTrim = totalText.trim()
+  if (tTrim === '') {
+    return { ok: false, error: `Enter total beds (0 to ${MAX_BEDS}).` }
+  }
+  const total = parseBedInt(tTrim, MAX_BEDS)
+  if (total === null) {
+    return { ok: false, error: `Total beds must be a whole number from 0 to ${MAX_BEDS}.` }
+  }
+
+  const aTrim = availableText.trim()
+  if (aTrim === '') {
+    if (!options.wasAvailableNull) {
+      return { ok: false, error: 'Enter available beds (0 or more).' }
+    }
+    return { ok: true, total, available: null }
+  }
+
+  const available = parseBedInt(aTrim, MAX_BEDS)
+  if (available === null) {
+    return { ok: false, error: 'Available beds must be a whole number (0 or more).' }
+  }
+  const check = validateBedCountUpdate(available, total)
+  if (!check.ok) return check
+  if (!options.confirmedAvailable) {
+    return { ok: false, error: 'Confirm that the available bed count is still accurate before saving.' }
+  }
   return { ok: true, total, available }
 }

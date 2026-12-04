@@ -1,7 +1,14 @@
 // Pure helpers for patient search (distance, radius expansion, bed filtering, realtime merge) – no React/Supabase so they can be unit-tested
 export type BedCategory = 'General' | 'Semi-special' | 'Special' | 'ICU'
 export const CATEGORIES: BedCategory[] = ['General', 'Semi-special', 'Special', 'ICU']
-export type CategoryFilter = 'All' | BedCategory
+export const CUSTOM_CATEGORY_PRESETS = [
+  'Maternity',
+  'Paediatric',
+  'Neonatal',
+  'Emergency observation',
+  'Dialysis',
+] as const
+export type CategoryFilter = 'All' | (string & {})
 export type SourceKey = 'demo' | 'hospital_reported' | 'hospital_confirmed' | 'unknown'
 export type FreshnessStatus = 'fresh' | 'stale' | 'unknown'
 
@@ -97,6 +104,35 @@ export function normalizeSource(s: string | null | undefined): SourceKey {
 
 export function hasRealReports(resources: Resource[]): boolean {
   return resources.some((r) => normalizeSource(r.source) !== 'demo')
+}
+
+/** Sort resource rows: standard CATEGORIES first in fixed order, then custom categories alphabetically. */
+export function sortByCategoryOrder<T extends { category: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const ia = CATEGORIES.indexOf(a.category as BedCategory)
+    const ib = CATEGORIES.indexOf(b.category as BedCategory)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return a.category.localeCompare(b.category, undefined, { sensitivity: 'base' }) || a.category.localeCompare(b.category)
+  })
+}
+
+/** Build filter chips: 'All', the 4 standard categories, plus any custom categories with fresh real beds > 0. */
+export function getActiveFilterCategories(resources: Resource[], now: number = Date.now()): CategoryFilter[] {
+  const custom = new Map<string, string>()
+  for (const r of resources) {
+    if (CATEGORIES.includes(r.category as BedCategory)) continue
+    if (normalizeSource(r.source) === 'demo') continue
+    if (r.available == null || r.available <= 0) continue
+    if (getFreshness(r.updated_at, now) !== 'fresh') continue
+    const key = r.category.trim().toLowerCase()
+    if (!custom.has(key)) custom.set(key, r.category)
+  }
+  const sortedCustom = [...custom.values()].sort(
+    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
+  )
+  return ['All', ...CATEGORIES, ...sortedCustom]
 }
 
 /**

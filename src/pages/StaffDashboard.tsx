@@ -6,14 +6,25 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import RequireAuth from '../components/RequireAuth'
-import { CATEGORIES, STALE_MINUTES, isStale, minutesSince, normalizeSource } from '../lib/search'
+import {
+  CATEGORIES,
+  CUSTOM_CATEGORY_PRESETS,
+  STALE_MINUTES,
+  isStale,
+  minutesSince,
+  normalizeSource,
+  sortByCategoryOrder,
+} from '../lib/search'
 import {
   CAPACITY_MISMATCH_MSG,
   CONFLICT_MSG,
+  MAX_BEDS,
   classifyConstraintFailureRefresh,
   classifyZeroRowRefresh,
   parseBedInt,
   validateBedCountUpdate,
+  validateCapacityEdit,
+  validateCategoryName,
   validateCategorySetup,
 } from '../lib/staffValidation'
 
@@ -37,10 +48,6 @@ function timeAgo(iso: string): string {
   return `${hrs} hr ago`
 }
 
-function byCategoryOrder(a: Resource, b: Resource): number {
-  return CATEGORIES.indexOf(a.category as never) - CATEGORIES.indexOf(b.category as never)
-}
-
 /** True when a Supabase error means the login has expired / is invalid. */
 function isAuthProblem(err: { message?: string; code?: string; status?: number } | null): boolean {
   if (!err) return false
@@ -58,10 +65,15 @@ interface RowProps {
   error: string | undefined
   justSaved: boolean
   onSetCount: (resource: Resource, count: number) => Promise<boolean>
+  onUpdateCapacity: (resource: Resource, total: number, available: number | null) => Promise<boolean>
 }
 
-function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) {
+function BedRow({ resource, isSaving, error, justSaved, onSetCount, onUpdateCapacity }: RowProps) {
   const [draft, setDraft] = useState('')
+  const [editingCapacity, setEditingCapacity] = useState(false)
+  const [capTotal, setCapTotal] = useState('')
+  const [capAvail, setCapAvail] = useState('')
+  const [capConfirmed, setCapConfirmed] = useState(false)
   const isUnreported = resource.available === null
   const isZero = resource.available === 0
   const stale = !isUnreported && isStale(resource.updated_at)
@@ -77,6 +89,28 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
           ? draftCheck.error
           : null
   const source = normalizeSource(resource.source)
+
+  const capValidation = validateCapacityEdit(capTotal, capAvail, {
+    wasAvailableNull: isUnreported,
+    confirmedAvailable: capConfirmed,
+  })
+  const needsAvailConfirm = capAvail.trim() !== ''
+
+  function openCapacityEdit() {
+    setCapTotal(String(resource.total))
+    setCapAvail(resource.available === null ? '' : String(resource.available))
+    setCapConfirmed(false)
+    setEditingCapacity(true)
+  }
+
+  async function saveCapacityEdit() {
+    if (isSaving || !capValidation.ok) return
+    const ok = await onUpdateCapacity(resource, capValidation.total, capValidation.available)
+    if (ok) {
+      setEditingCapacity(false)
+      setCapConfirmed(false)
+    }
+  }
 
   async function submitDraft() {
     if (isSaving || draftNum === null) return
@@ -187,6 +221,99 @@ function BedRow({ resource, isSaving, error, justSaved, onSetCount }: RowProps) 
           {isSaving ? 'Saving…' : isUnreported ? 'Save count' : 'Set'}
         </button>
       </div>
+
+      {!editingCapacity ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={openCapacityEdit}
+            className="min-h-11 px-4 rounded-xl text-xs font-semibold text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2"
+          >
+            Edit capacity
+          </button>
+        </div>
+      ) : (
+        <div className="bg-slate-950/70 border border-slate-700 rounded-xl p-3 flex flex-col gap-3">
+          <p className="text-xs font-semibold text-slate-200">Edit {resource.category} capacity</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`edit-total-${resource.id}`} className="text-xs text-slate-400 font-medium">
+                Total beds (0 – {MAX_BEDS})
+              </label>
+              <input
+                id={`edit-total-${resource.id}`}
+                type="text"
+                inputMode="numeric"
+                value={capTotal}
+                onChange={(e) => setCapTotal(e.target.value)}
+                disabled={isSaving}
+                className="rounded-xl border border-slate-700 bg-slate-800 text-white px-3 py-2.5 text-base tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`edit-avail-${resource.id}`} className="text-xs text-slate-400 font-medium">
+                Available beds
+              </label>
+              <input
+                id={`edit-avail-${resource.id}`}
+                type="text"
+                inputMode="numeric"
+                value={capAvail}
+                placeholder={isUnreported ? 'Not reported' : '0'}
+                onChange={(e) => {
+                  setCapAvail(e.target.value)
+                  setCapConfirmed(false)
+                }}
+                disabled={isSaving}
+                className="rounded-xl border border-slate-700 bg-slate-800 text-white px-3 py-2.5 text-base tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+              />
+              {isUnreported && (
+                <span className="text-[11px] text-slate-400">Leave blank to keep “Not reported”.</span>
+              )}
+            </div>
+          </div>
+
+          {needsAvailConfirm && (
+            <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={capConfirmed}
+                onChange={(e) => setCapConfirmed(e.target.checked)}
+                disabled={isSaving}
+                className="mt-0.5 w-4 h-4 accent-cyan-500"
+              />
+              <span>I confirm the available bed count above is still accurate right now.</span>
+            </label>
+          )}
+
+          {!capValidation.ok && (
+            <p className="text-xs text-red-300">{capValidation.error}</p>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isSaving || !capValidation.ok}
+              onClick={saveCapacityEdit}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500"
+            >
+              {isSaving ? 'Saving…' : 'Save capacity'}
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setEditingCapacity(false)
+                setCapConfirmed(false)
+              }}
+              className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -227,11 +354,138 @@ function SetupRow({ category, busy, error, onCreate }: {
       {showValidationError && !validation.ok && <p className="text-xs text-red-300">{validation.error}</p>}
       {error && <p role="alert" className="text-red-200 text-sm bg-red-950/60 border border-red-700 rounded-lg px-4 py-2">{error}</p>}
       <button
-        onClick={() => { if (!busy && validation.ok) onCreate(category, validation.total, validation.available) }}
+        onClick={() => { if (!busy && validation.ok) void onCreate(category, validation.total, validation.available) }}
         disabled={busy || !validation.ok}
         className="min-h-12 px-5 rounded-xl font-semibold text-sm bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {busy ? 'Saving…' : `Add ${category} beds`}
+      </button>
+    </div>
+  )
+}
+
+// ─── Add a hospital-specific bed category (preset or "Other") ─────────────────
+
+const OTHER_OPTION = '__other__'
+
+function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreate }: {
+  existingCategories: string[]
+  savingMap: Record<string, boolean>
+  rowErrors: Record<string, string>
+  onCreate: (category: string, total: number, available: number) => Promise<boolean>
+}) {
+  const [selected, setSelected] = useState<string>(CUSTOM_CATEGORY_PRESETS[0])
+  const [customName, setCustomName] = useState('')
+  const [total, setTotal] = useState('')
+  const [avail, setAvail] = useState('')
+
+  const rawName = selected === OTHER_OPTION ? customName : selected
+  const nameValidation = validateCategoryName(rawName, existingCategories)
+  const countValidation = validateCategorySetup(total, avail)
+  const showNameError = (selected !== OTHER_OPTION || customName.trim() !== '' || total.trim() !== '' || avail.trim() !== '') && !nameValidation.ok
+  const showCountError = (total.trim() !== '' || avail.trim() !== '') && !countValidation.ok
+
+  const activeKey = nameValidation.ok ? nameValidation.category : rawName.trim()
+  const busy = !!(activeKey && savingMap[activeKey])
+  const serverError = activeKey ? rowErrors[activeKey] : undefined
+  const canSubmit = !busy && nameValidation.ok && countValidation.ok
+
+  async function handleAdd() {
+    if (!nameValidation.ok || !countValidation.ok || busy) return
+    const ok = await onCreate(nameValidation.category, countValidation.total, countValidation.available)
+    if (ok) {
+      setCustomName('')
+      setTotal('')
+      setAvail('')
+    }
+  }
+
+  return (
+    <div className="bg-slate-900/60 border border-dashed border-cyan-800 rounded-2xl p-4 flex flex-col gap-3">
+      <div>
+        <h2 className="text-slate-100 font-semibold text-lg">Add another bed category</h2>
+        <p className="text-xs text-slate-400 mt-0.5">
+          Add hospital-specific wards or units (e.g. Maternity, Paediatric, Dialysis) or enter a custom name.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <label htmlFor="custom-cat-select" className="text-xs text-slate-400 font-medium">Category</label>
+        <select
+          id="custom-cat-select"
+          value={selected}
+          onChange={(e) => setSelected(e.target.value)}
+          disabled={busy}
+          className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+        >
+          {CUSTOM_CATEGORY_PRESETS.map((preset) => {
+            const exists = existingCategories.some((c) => c.trim().toLowerCase() === preset.toLowerCase())
+            return (
+              <option key={preset} value={preset}>
+                {preset}{exists ? ' (already added)' : ''}
+              </option>
+            )
+          })}
+          <option value={OTHER_OPTION}>Other — enter name</option>
+        </select>
+      </div>
+
+      {selected === OTHER_OPTION && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="custom-cat-name" className="text-xs text-slate-400 font-medium">
+            Custom category name (2–60 characters)
+          </label>
+          <input
+            id="custom-cat-name"
+            type="text"
+            maxLength={80}
+            value={customName}
+            onChange={(e) => setCustomName(e.target.value)}
+            placeholder="e.g. Burns Unit"
+            disabled={busy}
+            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+          />
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1">
+          <label htmlFor="custom-cat-total" className="text-xs text-slate-400 font-medium">Total beds</label>
+          <input
+            id="custom-cat-total"
+            type="text"
+            inputMode="numeric"
+            value={total}
+            onChange={(e) => setTotal(e.target.value)}
+            disabled={busy}
+            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="custom-cat-avail" className="text-xs text-slate-400 font-medium">Free right now</label>
+          <input
+            id="custom-cat-avail"
+            type="text"
+            inputMode="numeric"
+            value={avail}
+            onChange={(e) => setAvail(e.target.value)}
+            disabled={busy}
+            className="rounded-xl border border-slate-700 bg-slate-800 text-white px-4 py-3 text-lg tabular-nums focus-visible:outline-2 focus-visible:outline-cyan-500 disabled:opacity-50"
+          />
+        </div>
+      </div>
+
+      {showNameError && !nameValidation.ok && <p className="text-xs text-red-300">{nameValidation.error}</p>}
+      {showCountError && !countValidation.ok && <p className="text-xs text-red-300">{countValidation.error}</p>}
+      {serverError && <p role="alert" className="text-red-200 text-sm bg-red-950/60 border border-red-700 rounded-lg px-4 py-2">{serverError}</p>}
+
+      <button
+        type="button"
+        onClick={handleAdd}
+        disabled={!canSubmit}
+        className="min-h-12 px-5 rounded-xl font-semibold text-sm bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-cyan-500"
+      >
+        {busy ? 'Saving…' : nameValidation.ok ? `Add ${nameValidation.category} beds` : 'Add bed category'}
       </button>
     </div>
   )
@@ -299,7 +553,7 @@ function DashboardContent() {
       if (isAuthProblem(error)) return sessionExpired()
       setProfileError('Could not load bed counts. Check your connection and refresh.')
     } else {
-      setResources(((data ?? []) as Resource[]).sort(byCategoryOrder))
+      setResources(sortByCategoryOrder((data ?? []) as Resource[]))
     }
     setLoading(false)
   }, [sessionExpired])
@@ -332,15 +586,10 @@ function DashboardContent() {
     return { row, authFailed: false, netFailed: false }
   }
 
-  /** Save one count with atomic optimistic concurrency control.
-   *  The UPDATE only matches if updated_at, total, and available match the loaded row. */
-  async function setCount(resource: Resource, count: number): Promise<boolean> {
+  /** Save a conditional row update with optimistic concurrency control.
+   *  The UPDATE only matches if id, updated_at, total, and available match the loaded row. */
+  async function commitRowUpdate(resource: Resource, patch: { available: number | null; total?: number }): Promise<boolean> {
     if (inFlightRef.current.has(resource.id)) return false
-    const check = validateBedCountUpdate(count, resource.total)
-    if (!check.ok) {
-      setRowErrors((e) => ({ ...e, [resource.id]: check.error }))
-      return false
-    }
     inFlightRef.current.add(resource.id)
     setSaving((s) => ({ ...s, [resource.id]: true }))
     setSavedIds((s) => ({ ...s, [resource.id]: false }))
@@ -349,7 +598,7 @@ function DashboardContent() {
     try {
       let query = supabase
         .from('resources')
-        .update({ available: count })
+        .update(patch)
         .eq('id', resource.id)
         .eq('updated_at', resource.updated_at)
         .eq('total', resource.total)
@@ -401,60 +650,94 @@ function DashboardContent() {
     }
   }
 
-  /** Add a bed category that has no row yet (allowed only for this staff member's own hospital by RLS). */
-  async function createCategory(category: string, total: number, available: number) {
-    if (!hospitalId || inFlightRef.current.has(category)) return
-    if (resources.some((r) => r.category === category)) {
-      setRowErrors((e) => ({ ...e, [category]: `${category} is already listed above. Update it there instead.` }))
-      return
+  async function setCount(resource: Resource, count: number): Promise<boolean> {
+    const check = validateBedCountUpdate(count, resource.total)
+    if (!check.ok) {
+      setRowErrors((e) => ({ ...e, [resource.id]: check.error }))
+      return false
     }
+    return commitRowUpdate(resource, { available: count })
+  }
+
+  async function updateCapacity(resource: Resource, total: number, available: number | null): Promise<boolean> {
+    if (available === null) {
+      if (!Number.isInteger(total) || total < 0 || total > MAX_BEDS) {
+        setRowErrors((e) => ({ ...e, [resource.id]: `Total beds must be a whole number from 0 to ${MAX_BEDS}.` }))
+        return false
+      }
+    } else {
+      const check = validateBedCountUpdate(available, total)
+      if (!check.ok) {
+        setRowErrors((e) => ({ ...e, [resource.id]: check.error }))
+        return false
+      }
+    }
+    return commitRowUpdate(resource, { total, available })
+  }
+
+  /** Add a bed category that has no row yet (allowed only for this staff member's own hospital by RLS). */
+  async function createCategory(category: string, total: number, available: number): Promise<boolean> {
+    if (!hospitalId) return false
+    const nameCheck = validateCategoryName(category, resources.map((r) => r.category))
+    if (!nameCheck.ok) {
+      setRowErrors((e) => ({ ...e, [category.trim() || category]: nameCheck.error }))
+      return false
+    }
+    const cleanCategory = nameCheck.category
+    const lockKey = `create:${cleanCategory.toLowerCase()}`
+    if (inFlightRef.current.has(lockKey)) return false
+
     const check = validateBedCountUpdate(available, total)
     if (!check.ok) {
-      setRowErrors((e) => ({ ...e, [category]: check.error }))
-      return
+      setRowErrors((e) => ({ ...e, [cleanCategory]: check.error }))
+      return false
     }
-    inFlightRef.current.add(category)
-    setSaving((s) => ({ ...s, [category]: true }))
-    setRowErrors((e) => { const ne = { ...e }; delete ne[category]; return ne })
+    inFlightRef.current.add(lockKey)
+    setSaving((s) => ({ ...s, [cleanCategory]: true }))
+    setRowErrors((e) => { const ne = { ...e }; delete ne[cleanCategory]; return ne })
     try {
       const { data, error } = await supabase
         .from('resources')
-        .insert({ hospital_id: hospitalId, category, total, available })
+        .insert({ hospital_id: hospitalId, category: cleanCategory, total, available })
         .select(COLS)
       if (error) {
-        if (isAuthProblem(error)) { sessionExpired(); return }
+        if (isAuthProblem(error)) { sessionExpired(); return false }
         if (error.code === '23505') {
           await fetchResources(hospitalId)
-          setRowErrors((e) => ({ ...e, [category]: `${category} already existed — refreshed your bed counts.` }))
+          setRowErrors((e) => ({ ...e, [cleanCategory]: `${cleanCategory} already existed — refreshed your bed counts.` }))
         } else if (error.code === '23514') {
-          setRowErrors((e) => ({ ...e, [category]: CAPACITY_MISMATCH_MSG }))
+          setRowErrors((e) => ({ ...e, [cleanCategory]: CAPACITY_MISMATCH_MSG }))
         } else {
-          setRowErrors((e) => ({ ...e, [category]: NETWORK }))
+          setRowErrors((e) => ({ ...e, [cleanCategory]: NETWORK }))
         }
+        return false
       } else if (!data || data.length !== 1) {
-        setRowErrors((e) => ({ ...e, [category]: NOT_SAVED }))
+        setRowErrors((e) => ({ ...e, [cleanCategory]: NOT_SAVED }))
+        return false
       } else {
-        setResources((rs) => [...rs, ...(data as Resource[])].sort(byCategoryOrder))
+        setResources((rs) => sortByCategoryOrder([...rs, ...(data as Resource[])]))
         setSavedIds((s) => ({ ...s, [(data as Resource[])[0].id]: true }))
+        return true
       }
     } catch {
-      setRowErrors((e) => ({ ...e, [category]: NETWORK }))
+      setRowErrors((e) => ({ ...e, [cleanCategory]: NETWORK }))
+      return false
     } finally {
-      inFlightRef.current.delete(category)
-      setSaving((s) => { const ns = { ...s }; delete ns[category]; return ns })
+      inFlightRef.current.delete(lockKey)
+      setSaving((s) => { const ns = { ...s }; delete ns[cleanCategory]; return ns })
     }
   }
 
   const reportedRows = resources.filter((r) => r.available !== null)
   const unreportedCategories = [
     ...resources.filter((r) => r.available === null).map((r) => r.category),
-    ...CATEGORIES.filter((c) => !resources.some((r) => r.category === c)),
+    ...CATEGORIES.filter((c) => !resources.some((r) => r.category.toLowerCase() === c.toLowerCase())),
   ]
   const newest = reportedRows.length
     ? reportedRows.reduce((a, r) => (new Date(r.updated_at) > new Date(a) ? r.updated_at : a), reportedRows[0].updated_at)
     : null
   const anyStale = reportedRows.some((r) => isStale(r.updated_at))
-  const missing = CATEGORIES.filter((c) => !resources.some((r) => r.category === c))
+  const missing = CATEGORIES.filter((c) => !resources.some((r) => r.category.toLowerCase() === c.toLowerCase()))
 
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col gap-5 p-4 sm:p-8 max-w-2xl mx-auto w-full">
@@ -501,12 +784,22 @@ function DashboardContent() {
           error={rowErrors[r.id]}
           justSaved={!!savedIds[r.id]}
           onSetCount={setCount}
+          onUpdateCapacity={updateCapacity}
         />
       ))}
 
       {!loading && hospitalId && missing.map((c) => (
         <SetupRow key={c} category={c} busy={!!saving[c]} error={rowErrors[c]} onCreate={createCategory} />
       ))}
+
+      {!loading && hospitalId && (
+        <CustomCategorySetup
+          existingCategories={resources.map((r) => r.category)}
+          savingMap={saving}
+          rowErrors={rowErrors}
+          onCreate={createCategory}
+        />
+      )}
     </main>
   )
 }
