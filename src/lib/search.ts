@@ -13,7 +13,7 @@ export type SourceKey = 'demo' | 'hospital_reported' | 'hospital_confirmed' | 'u
 export type FreshnessStatus = 'fresh' | 'stale' | 'unknown'
 
 export const RADII_KM = [5, 10, 20, 50] as const
-export const STALE_MINUTES = 120
+export const STALE_MINUTES = 1440
 export const MAX_FUTURE_SKEW_MS = 60_000
 export const UNCONFIRMED_CAPABILITY_LABEL = 'Not confirmed'
 
@@ -82,7 +82,7 @@ export function getFreshness(iso: string | null | undefined, now: number = Date.
   const diffMs = now - ts
   if (diffMs < -MAX_FUTURE_SKEW_MS) return 'unknown'
   if (diffMs <= 0) return 'fresh'
-  return Math.floor(diffMs / 60_000) > STALE_MINUTES ? 'stale' : 'fresh'
+  return diffMs > STALE_MINUTES * 60_000 ? 'stale' : 'fresh'
 }
 
 export function isStale(iso: string | null | undefined, now: number = Date.now()): boolean {
@@ -127,7 +127,7 @@ export function getActiveFilterCategories(resources: Resource[], now: number = D
   for (const r of resources) {
     if (CATEGORIES.includes(r.category as BedCategory)) continue
     if (normalizeSource(r.source) === 'demo') continue
-    if (r.available == null || r.available <= 0) continue
+    if (r.available == null || r.available < 0) continue
     if (getFreshness(r.updated_at, now) !== 'fresh') continue
     const key = r.category.trim().toLowerCase()
     if (!custom.has(key)) custom.set(key, r.category)
@@ -211,7 +211,7 @@ export function searchHospitals(input: SearchInput): SearchResult {
         x.category === category &&
         normalizeSource(x.source) !== 'demo' &&
         x.available != null &&
-        x.available > 0 &&
+        x.available >= 0 &&
         getFreshness(x.updated_at, now) === 'fresh',
     )
   }

@@ -53,13 +53,13 @@ test('manual "search wider" floor is respected', () => {
   assert.equal(r.radiusKm, 10)
 })
 
-test('category filter keeps only hospitals with beds > 0 and counts the hidden ones', () => {
+test('category filter keeps hospitals with reported beds >= 0 and excludes null (unreported)', () => {
   const resources = [R('a', 'ICU', 0), R('b', 'ICU', 3), R('c', 'ICU', null)]
   const r = searchHospitals({ hospitals, resources, origin, category: 'ICU', query: '', minRadiusIdx: 0 })
-  assert.deepEqual(r.items.map((h) => h.id), ['b'])           // 'a' has 0, so radius expands to reach 'b'
-  assert.equal(r.radiusKm, 10)
-  assert.equal(r.expandedFromKm, 5)
-  assert.equal(r.hiddenNoBeds, 1)                             // 'a' is in range but has no ICU bed reported
+  assert.deepEqual(r.items.map((h) => h.id), ['a'])           // 'a' has 0 beds reported within 24h, so it remains visible
+  assert.equal(r.radiusKm, 5)
+  assert.equal(r.expandedFromKm, null)
+  assert.equal(r.hiddenNoBeds, 0)
 })
 
 test('unreported (null) is never treated as available', () => {
@@ -67,7 +67,7 @@ test('unreported (null) is never treated as available', () => {
   assert.equal(r.items.length, 0)
 })
 
-test('category filter excludes demo beds while allowing hospital_reported, hospital_confirmed, and unknown > 0', () => {
+test('category filter excludes demo beds while allowing hospital_reported, hospital_confirmed, and unknown >= 0', () => {
   const hs = [
     H('demo-h', 'Demo Hospital', 13.338, 77.117),
     H('rep-h', 'Reported Hospital', 13.338, 77.117),
@@ -85,8 +85,8 @@ test('category filter excludes demo beds while allowing hospital_reported, hospi
     { ...R('null-h', 'ICU', null), source: 'hospital_reported' },
   ]
   const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0 })
-  assert.deepEqual(filtered.items.map((h) => h.id), ['conf-h', 'rep-h', 'unk-h'])
-  assert.equal(filtered.hiddenNoBeds, 3)
+  assert.deepEqual(filtered.items.map((h) => h.id), ['conf-h', 'rep-h', 'unk-h', 'zero-h'])
+  assert.equal(filtered.hiddenNoBeds, 2)
 
   const all = searchHospitals({ hospitals: [hs[0]], resources: [rs[0]], origin, category: 'All', query: '', minRadiusIdx: 0 })
   assert.deepEqual(all.items.map((h) => h.id), ['demo-h'])
@@ -102,10 +102,10 @@ test('hasRealReports excludes demo, includes reported/confirmed/unknown/null, an
 })
 
 test('stale bed availability handling in category filter and All view', () => {
-  assert.equal(STALE_MINUTES, 120)
+  assert.equal(STALE_MINUTES, 1440)
   const now = Date.now()
   const freshAt = new Date(now - 30 * 60_000).toISOString()
-  const staleAt = new Date(now - 121 * 60_000).toISOString()
+  const staleAt = new Date(now - 1441 * 60_000).toISOString()
 
   const hs = [
     H('fresh-rep', 'Fresh Reported', 13.338, 77.117),
@@ -126,10 +126,10 @@ test('stale bed availability handling in category filter and All view', () => {
     { ...R('null-avail', 'ICU', null), source: 'hospital_reported', updated_at: freshAt },
   ]
 
-  // Category filtering excludes stale, zero, demo, and null availability
+  // Category filtering excludes stale, demo, and null availability while keeping 0-available within 24h
   const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0, now })
-  assert.deepEqual(filtered.items.map((h) => h.id), ['fresh-rep', 'unk-fresh'])
-  assert.equal(filtered.hiddenNoBeds, 5)
+  assert.deepEqual(filtered.items.map((h) => h.id), ['fresh-rep', 'fresh-zero', 'unk-fresh'])
+  assert.equal(filtered.hiddenNoBeds, 4)
 
   // "All" view still shows stale reports (with their resources and timestamps intact)
   const all = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'All', query: '', minRadiusIdx: 0, now })
@@ -179,8 +179,8 @@ test('realtime merge keeps the filter-independent list correct (INSERT / UPDATE 
 
 test('freshness and source labels', () => {
   const now = Date.now()
-  assert.equal(isStale(new Date(now - 119 * 60_000).toISOString(), now), false)
-  assert.equal(isStale(new Date(now - 121 * 60_000).toISOString(), now), true)
+  assert.equal(isStale(new Date(now - 1439 * 60_000).toISOString(), now), false)
+  assert.equal(isStale(new Date(now - 1441 * 60_000).toISOString(), now), true)
   assert.equal(normalizeSource('hospital_reported'), 'hospital_reported')
   assert.equal(normalizeSource('hospital'), 'unknown')        // old code's wrong value is no longer mistaken for real data
   assert.equal(normalizeSource(null), 'unknown')
@@ -190,7 +190,7 @@ test('freshness and source labels', () => {
 import { buildOverview, validateHospitalForm } from '../src/lib/adminStats.ts'
 
 test('admin overview: status, bed totals exclude demo data, unreported and no-staff counted', () => {
-  const old = new Date(Date.now() - 5 * 3600_000).toISOString()
+  const old = new Date(Date.now() - 25 * 3600_000).toISOString()
   const hs = [H('a', 'A', 13.3, 77.1), H('b', 'B', 13.3, 77.1), H('c', 'C', 13.3, 77.1), H('d', 'D', 13.3, 77.1)]
   const rs: Resource[] = [
     R('a', 'ICU', 2),                                                            // fresh, real
@@ -280,20 +280,20 @@ test('refresh error classification handles authFailed, netFailed, missing row, a
 
 test('timestamp freshness classification, category filtering, All view, and relative time formatting', () => {
   const now = Date.now()
-  const at120 = new Date(now - 120 * 60_000).toISOString()
-  const at121 = new Date(now - 121 * 60_000).toISOString()
+  const at1440 = new Date(now - 1440 * 60_000).toISOString()
+  const at1441 = new Date(now - 1441 * 60_000).toISOString()
   const future = new Date(now + 10 * 60_000).toISOString()
 
-  assert.equal(getFreshness(at120, now), 'fresh')
-  assert.equal(getFreshness(at121, now), 'stale')
+  assert.equal(getFreshness(at1440, now), 'fresh')
+  assert.equal(getFreshness(at1441, now), 'stale')
   assert.equal(getFreshness('', now), 'unknown')
   assert.equal(getFreshness('not-a-date', now), 'unknown')
   assert.equal(getFreshness(null, now), 'unknown')
   assert.equal(getFreshness(undefined, now), 'unknown')
   assert.equal(getFreshness(future, now), 'unknown')
 
-  assert.equal(isStale(at120, now), false)
-  assert.equal(isStale(at121, now), true)
+  assert.equal(isStale(at1440, now), false)
+  assert.equal(isStale(at1441, now), true)
   assert.equal(isStale('', now), false)
   assert.equal(isStale(future, now), false)
 
@@ -302,22 +302,22 @@ test('timestamp freshness classification, category filtering, All view, and rela
     const out = formatRelativeTime(bad, now)
     assert.equal(out, null)
   }
-  const rel120 = formatRelativeTime(at120, now)
-  assert.equal(rel120, '2h ago')
-  assert.ok(!rel120!.includes('NaN'))
+  const rel1440 = formatRelativeTime(at1440, now)
+  assert.equal(rel1440, '24h ago')
+  assert.ok(!rel1440!.includes('NaN'))
 
   // Category filtering rejects unknown/invalid/future/stale timestamps while All preserves them
   const hs = [
-    H('h-120', 'Boundary 120', 13.338, 77.117),
-    H('h-121', 'Stale 121', 13.338, 77.117),
+    H('h-1440', 'Boundary 1440', 13.338, 77.117),
+    H('h-1441', 'Stale 1441', 13.338, 77.117),
     H('h-empty', 'Empty Ts', 13.338, 77.117),
     H('h-bad', 'Bad Ts', 13.338, 77.117),
     H('h-null', 'Null Ts', 13.338, 77.117),
     H('h-future', 'Future Ts', 13.338, 77.117),
   ]
   const rs: Resource[] = [
-    { ...R('h-120', 'ICU', 2), updated_at: at120 },
-    { ...R('h-121', 'ICU', 2), updated_at: at121 },
+    { ...R('h-1440', 'ICU', 2), updated_at: at1440 },
+    { ...R('h-1441', 'ICU', 2), updated_at: at1441 },
     { ...R('h-empty', 'ICU', 2), updated_at: '' },
     { ...R('h-bad', 'ICU', 2), updated_at: 'invalid' },
     { ...R('h-null', 'ICU', 2), updated_at: null as unknown as string },
@@ -325,7 +325,7 @@ test('timestamp freshness classification, category filtering, All view, and rela
   ]
 
   const filtered = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'ICU', query: '', minRadiusIdx: 0, now })
-  assert.deepEqual(filtered.items.map((h) => h.id), ['h-120'])
+  assert.deepEqual(filtered.items.map((h) => h.id), ['h-1440'])
   assert.equal(filtered.hiddenNoBeds, 5)
 
   const all = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'All', query: '', minRadiusIdx: 0, now })
@@ -401,10 +401,10 @@ test('validateCategoryName trims, collapses whitespace, enforces 2-60 chars, and
   assert.equal(validateCategoryName('emergency  observation', ['Emergency observation']).ok, false)
 })
 
-test('custom categories sort after standard categories, appear in active chips only when fresh > 0, and do not imply capability', () => {
+test('custom categories sort after standard categories, appear in active chips only when fresh >= 0, and do not imply capability', () => {
   const now = Date.now()
   const freshAt = new Date(now - 10 * 60_000).toISOString()
-  const staleAt = new Date(now - 180 * 60_000).toISOString()
+  const staleAt = new Date(now - 1500 * 60_000).toISOString()
 
   const sorted = sortByCategoryOrder([
     { category: 'Paediatric' },
@@ -426,7 +426,7 @@ test('custom categories sort after standard categories, appear in active chips o
     { ...R('h-demo', 'Neonatal', 2), updated_at: freshAt, source: 'demo' },
   ]
 
-  // Only fresh, non-demo, > 0 custom categories are added to filter chips
+  // Only fresh, non-demo, >= 0 custom categories are added to filter chips
   assert.deepEqual(
     getActiveFilterCategories(rs, now),
     ['All', 'General', 'Semi-special', 'Special', 'ICU', 'Maternity'],
@@ -500,7 +500,7 @@ test('clock-skew freshness: +15s ahead is fresh, >60s ahead is unknown, stale/de
   const now = Date.now()
   const plus15s = new Date(now + 15_000).toISOString()
   const plus61s = new Date(now + 61_000).toISOString()
-  const staleAt = new Date(now - 125 * 60_000).toISOString()
+  const staleAt = new Date(now - 1445 * 60_000).toISOString()
 
   assert.equal(getFreshness(plus15s, now), 'fresh')
   assert.equal(formatRelativeTime(plus15s, now), 'just now')
@@ -557,4 +557,73 @@ test('applyResourceChange handles INSERT, UPDATE (rename), DELETE, and conflict 
   assert.equal(hasRowChanged(snapshot, { ...snapshot, total: 12 }), true)
   assert.equal(hasRowChanged(snapshot, { ...snapshot, available: 3 }), true)
   assert.equal(hasRowChanged(snapshot, { ...snapshot, available: null }), true)
+})
+
+test('24-hour confirmation policy: 3h and 23h fresh, 24h boundary, >24h outdated, 0-available & custom categories visible, demo excluded', () => {
+  const now = Date.now()
+  const at3h = new Date(now - 3 * 3600_000).toISOString()
+  const at23h = new Date(now - 23 * 3600_000).toISOString()
+  const at24h = new Date(now - 24 * 3600_000).toISOString()
+  const over24h = new Date(now - (24 * 3600_000 + 1)).toISOString()
+  const future60s = new Date(now + 60_000).toISOString()
+  const future61s = new Date(now + 61_000).toISOString()
+
+  assert.equal(getFreshness(at3h, now), 'fresh')
+  assert.equal(isStale(at3h, now), false)
+  assert.equal(getFreshness(at23h, now), 'fresh')
+  assert.equal(isStale(at23h, now), false)
+  assert.equal(getFreshness(at24h, now), 'fresh')
+  assert.equal(isStale(at24h, now), false)
+  assert.equal(getFreshness(over24h, now), 'stale')
+  assert.equal(isStale(over24h, now), true)
+  assert.equal(getFreshness(future60s, now), 'fresh')
+  assert.equal(getFreshness(future61s, now), 'unknown')
+
+  const hs = [
+    H('h-3h', 'Three Hours', 13.338, 77.117),
+    H('h-23h', 'Twenty Three Hours', 13.338, 77.117),
+    H('h-0beds', 'Zero Available', 13.338, 77.117),
+    H('h-old', 'Over 24h', 13.338, 77.117),
+    H('h-demo', 'Demo Only', 13.338, 77.117),
+  ]
+  const rs: Resource[] = [
+    { ...R('h-3h', 'General', 4), source: 'hospital_reported', updated_at: at3h },
+    { ...R('h-23h', 'General', 2), source: 'hospital_confirmed', updated_at: at23h },
+    { ...R('h-0beds', 'General', 0), source: 'hospital_reported', updated_at: at23h },
+    { ...R('h-0beds', 'Dialysis', 0), source: 'hospital_reported', updated_at: at3h },
+    { ...R('h-old', 'General', 5), source: 'hospital_reported', updated_at: over24h },
+    { ...R('h-demo', 'Demo Custom', 8), source: 'demo', updated_at: at3h },
+  ]
+
+  // Standard and zero-available custom categories within 24h remain in active filters; demo never appears
+  const filters = getActiveFilterCategories(rs, now)
+  assert.ok(filters.includes('General'))
+  assert.ok(filters.includes('Dialysis'))
+  assert.ok(!filters.includes('Demo Custom'))
+
+  // 3h, 23h, and 0-available reports remain visible under category filter; >24h and demo do not
+  const genSearch = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'General', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(genSearch.items.map((h) => h.id), ['h-3h', 'h-23h', 'h-0beds'])
+  assert.equal(genSearch.items.find((h) => h.id === 'h-0beds')?.resources[0].available, 0)
+
+  const customSearch = searchHospitals({ hospitals: hs, resources: rs, origin, category: 'Dialysis', query: '', minRadiusIdx: 0, now })
+  assert.deepEqual(customSearch.items.map((h) => h.id), ['h-0beds'])
+
+  // Demo source remains 'demo', never hospital_confirmed
+  assert.equal(normalizeSource('demo'), 'demo')
+})
+
+test('24-hour staff confirmation preserves counts and rejects concurrent updates', () => {
+  const prev = { id: 'r-stale', updated_at: '2026-12-03T08:00:00Z', total: 10, available: 4, category: 'General' }
+  // Confirming same row when unchanged succeeds cleanly without altering counts
+  assert.equal(hasRowChanged(prev, { ...prev }), false)
+  // Concurrent edit by another staff member is rejected instead of overwriting
+  assert.deepEqual(
+    classifyZeroRowRefresh(
+      prev,
+      { row: { ...prev, available: 2, updated_at: '2026-12-04T09:00:00Z' }, authFailed: false, netFailed: false },
+      { conflict: CONFLICT_MSG, network: 'NET', notSaved: 'NOT_SAVED' },
+    ),
+    { message: CONFLICT_MSG },
+  )
 })

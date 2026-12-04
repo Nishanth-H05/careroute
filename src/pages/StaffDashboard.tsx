@@ -68,6 +68,7 @@ interface RowProps {
   error: string | undefined
   justSaved: boolean
   onSetCount: (resource: Resource, count: number) => Promise<boolean>
+  onConfirmRow: (resource: Resource) => Promise<boolean>
   onUpdateCapacity: (resource: Resource, total: number, available: number | null) => Promise<boolean>
   onRenameCategory: (resource: Resource, newCategory: string) => Promise<boolean>
   onDeleteCategory: (resource: Resource) => Promise<boolean>
@@ -80,6 +81,7 @@ function BedRow({
   error,
   justSaved,
   onSetCount,
+  onConfirmRow,
   onUpdateCapacity,
   onRenameCategory,
   onDeleteCategory,
@@ -196,7 +198,7 @@ function BedRow({
         )}
         {stale && (
           <span className="text-xs font-bold bg-red-600 text-white rounded-full px-3 py-1 leading-tight">
-            Stale – please update
+            Confirmation needed (&gt;{STALE_MINUTES / 60} h)
           </span>
         )}
       </div>
@@ -228,6 +230,41 @@ function BedRow({
         <p role="status" className="text-emerald-200 text-sm font-semibold bg-emerald-950/60 border border-emerald-700 rounded-lg px-4 py-2">
           ✓ Saved – patients can see this now
         </p>
+      )}
+
+      {stale && activePanel === 'none' && (
+        <div
+          role="region"
+          aria-label={`Confirm ${resource.category} bed counts`}
+          className="bg-amber-950/50 border border-amber-600 rounded-xl px-4 py-3 flex flex-col gap-2.5"
+        >
+          <p className="text-amber-100 text-sm">
+            <span className="font-semibold">{resource.category}</span> has not been confirmed in over{' '}
+            {STALE_MINUTES / 60} hours. Current count:{' '}
+            <span className="font-bold tabular-nums">
+              {resource.available} available / {resource.total} total
+            </span>
+            . Are these numbers still accurate?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void onConfirmRow(resource)}
+              className="bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold rounded-xl px-4 py-2.5 min-h-11 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
+            >
+              {isSaving ? 'Confirming…' : 'Yes, still accurate'}
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={openCapacityEdit}
+              className="bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold rounded-xl px-4 py-2.5 min-h-11 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
+            >
+              Numbers have changed
+            </button>
+          </div>
+        </div>
       )}
 
       {!isUnreported && (
@@ -888,6 +925,13 @@ function DashboardContent() {
     return commitRowUpdate(resource, { category: check.category })
   }
 
+  /** Explicitly confirm displayed bed counts without changing total or available.
+   *  The database touch_updated_at trigger refreshes updated_at while conditional
+   *  matching on id, updated_at, total, and available rejects concurrent edits. */
+  async function confirmRow(resource: Resource): Promise<boolean> {
+    return commitRowUpdate(resource, { available: resource.available, total: resource.total })
+  }
+
   async function deleteCategory(resource: Resource): Promise<boolean> {
     if (inFlightRef.current.has(resource.id)) return false
     inFlightRef.current.add(resource.id)
@@ -1001,7 +1045,8 @@ function DashboardContent() {
   const newest = reportedRows.length
     ? reportedRows.reduce((a, r) => (new Date(r.updated_at) > new Date(a) ? r.updated_at : a), reportedRows[0].updated_at)
     : null
-  const anyStale = reportedRows.some((r) => isStale(r.updated_at))
+  const staleCategories = reportedRows.filter((r) => isStale(r.updated_at)).map((r) => r.category)
+  const anyStale = staleCategories.length > 0
   const missing = CATEGORIES.filter((c) => !resources.some((r) => r.category.toLowerCase() === c.toLowerCase()))
 
   return (
@@ -1049,6 +1094,12 @@ function DashboardContent() {
         </p>
       )}
 
+      {!loading && hospitalId && staleCategories.length > 0 && (
+        <p role="status" className="text-amber-200 text-sm bg-amber-950/60 border border-amber-600 rounded-xl px-4 py-3 w-full">
+          24-hour confirmation needed: <span className="font-semibold">{staleCategories.join(', ')}</span>. Confirm below if counts are still accurate or update changed numbers.
+        </p>
+      )}
+
       {!loading && hospitalId && resources.map((r) => (
         <BedRow
           key={r.id}
@@ -1058,6 +1109,7 @@ function DashboardContent() {
           error={rowErrors[r.id]}
           justSaved={!!savedIds[r.id]}
           onSetCount={setCount}
+          onConfirmRow={confirmRow}
           onUpdateCapacity={updateCapacity}
           onRenameCategory={renameCategory}
           onDeleteCategory={deleteCategory}

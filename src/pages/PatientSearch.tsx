@@ -95,7 +95,7 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
                     : 'bg-amber-50 text-amber-900 border-amber-300'
                 }`}
               >
-                {fresh ? '✓ Fresh' : stale ? '⚠ Possibly outdated' : '⚠ Time unknown'}
+                {fresh ? (src === 'hospital_confirmed' ? '✓ Confirmed' : '✓ Reported') : stale ? '⚠ Outdated' : '⚠ Time unknown'}
               </span>
               <span className={`text-xs font-medium px-2 py-0.5 rounded border ${cfg.className}`}>{cfg.label}</span>
             </>
@@ -135,7 +135,7 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
           )}
           {updatedLabel && (
             <p className="text-xs text-slate-600">
-              Updated {updatedLabel}
+              {src === 'hospital_confirmed' ? 'Confirmed' : 'Reported'} {updatedLabel}
             </p>
           )}
           {stale && (
@@ -143,7 +143,7 @@ function BedRow({ category, res, highlight, now }: { category: string; res: Reso
               role="note"
               className="mt-0.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1"
             >
-              Possibly outdated (over {STALE_MINUTES / 60} h) – call to confirm
+              Hospital confirmation needed (over {STALE_MINUTES / 60} h) – call to confirm
             </p>
           )}
           {unknownTime && (
@@ -651,7 +651,7 @@ export default function PatientSearch() {
 
               {result.hiddenNoBeds > 0 && category !== 'All' && (
                 <p className="mt-3 text-xs text-slate-500">
-                  {result.hiddenNoBeds} hospital{result.hiddenNoBeds > 1 ? 's' : ''} hidden: no {category} beds reported free. Choose “All” to see them.
+                  {result.hiddenNoBeds} hospital{result.hiddenNoBeds > 1 ? 's' : ''} hidden: no recent {category} report. Choose “All” to see them.
                 </p>
               )}
 
@@ -685,7 +685,7 @@ export default function PatientSearch() {
             <li><strong>Service capability: Not confirmed</strong> – emergency, ICU, maternity, trauma, or inpatient services are not verified; call the hospital to confirm.</li>
             <li><strong>Reported by hospital</strong> – bed availability entered by staff; not checked by us.</li>
             <li><strong>Independently confirmed</strong> – bed availability checked by the CareRoute team (for example by phone).</li>
-            <li><strong>Possibly out of date</strong> – not updated for over {STALE_MINUTES / 60} hours.</li>
+            <li><strong>Outdated / Hospital confirmation needed</strong> – not confirmed for over {STALE_MINUTES / 60} hours.</li>
             <li><strong>Demo data</strong> – placeholder numbers, not real.</li>
             <li><strong>Not reported</strong> – the hospital has not shared this number.</li>
           </ul>
