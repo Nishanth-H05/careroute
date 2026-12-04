@@ -1,6 +1,6 @@
 // Staff login page – email + password form using Supabase Auth; no signup option (SPEC rule 4)
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
 export default function StaffLogin() {
@@ -27,7 +27,15 @@ export default function StaffLogin() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-6 p-6">
-      <h1 className="text-3xl font-bold tracking-tight text-cyan-400">Staff Portal</h1>
+      <header className="w-full max-w-sm flex items-center justify-between gap-3">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-cyan-400">Staff Portal</h1>
+        <Link
+          to="/"
+          className="inline-flex items-center justify-center min-h-11 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-200 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
+        >
+          Patient Portal
+        </Link>
+      </header>
       <p className="text-slate-400 text-sm text-center max-w-xs">
         Hospital staff only. Accounts are created by an admin — no self-signup.
       </p>

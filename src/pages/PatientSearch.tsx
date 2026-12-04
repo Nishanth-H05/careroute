@@ -3,6 +3,7 @@
 // Data flow: raw hospitals + resources live in state; the visible list is DERIVED from them
 // (search.ts), so realtime updates can never reset or fight the user's filter.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import {
   TOWNS,
@@ -435,21 +436,29 @@ export default function PatientSearch() {
       )}
 
       <header className="sticky top-0 z-30 bg-slate-50/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/favicon.svg" alt="" width={36} height={36} className="rounded-lg flex-shrink-0" />
+        <div className="max-w-xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img src="/favicon.svg" alt="" width={34} height={34} className="rounded-lg flex-shrink-0" />
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-tight">CareRoute</h1>
-              <p className="text-xs sm:text-sm text-slate-600 truncate">Hospital beds in Tumakuru</p>
+              <h1 className="text-lg sm:text-2xl font-bold text-slate-900 leading-tight">CareRoute</h1>
+              <p className="text-xs sm:text-sm text-slate-600">Hospital beds in Tumakuru</p>
             </div>
           </div>
-          <a
-            href="tel:112"
-            className="flex-shrink-0 inline-flex items-center gap-1.5 min-h-12 px-4 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
-            aria-label="Call emergency number 112"
-          >
-            🚨 Call 112
-          </a>
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-shrink-0">
+            <Link
+              to="/staff"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-12 px-3 text-xs sm:text-sm font-semibold text-cyan-800 bg-white border border-cyan-300 hover:bg-cyan-50 rounded-xl whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            >
+              Hospital Staff
+            </Link>
+            <a
+              href="tel:112"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 min-h-12 px-3 sm:px-4 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+              aria-label="Call emergency number 112"
+            >
+              🚨 Call 112
+            </a>
+          </div>
         </div>
       </header>
 
@@ -512,7 +521,7 @@ export default function PatientSearch() {
           )}
         </section>
 
-        <section aria-label="Search and filter" className="sticky top-[73px] z-20 bg-slate-50/95 backdrop-blur border-b border-slate-200 -mx-4 px-4 py-3 mb-4 flex flex-col gap-3">
+        <section aria-label="Search and filter" className="sticky top-[116px] sm:top-[73px] z-20 bg-slate-50/95 backdrop-blur border-b border-slate-200 -mx-4 px-4 py-3 mb-4 flex flex-col gap-3">
           <div>
             <label htmlFor="q" className="block text-sm font-medium text-slate-700 mb-1">
               Search hospital by name

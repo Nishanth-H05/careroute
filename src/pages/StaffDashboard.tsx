@@ -3,7 +3,7 @@
 // The browser never sets timestamps or the data source: database triggers set updated_at = now()
 // and force source = 'hospital_reported' for every signed-in staff write.
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import RequireAuth from '../components/RequireAuth'
 import {
@@ -1019,12 +1019,20 @@ function DashboardContent() {
             </p>
           )}
         </div>
-        <button
-          onClick={handleLogout}
-          className="bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold rounded-xl px-5 py-2.5 min-h-11 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
-        >
-          Logout
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-semibold rounded-xl px-4 py-2.5 min-h-11 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
+          >
+            Patient Portal
+          </Link>
+          <button
+            onClick={handleLogout}
+            className="bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold rounded-xl px-5 py-2.5 min-h-11 focus-visible:outline-2 focus-visible:outline-cyan-500 focus-visible:outline-offset-2 transition-colors"
+          >
+            Logout
+          </button>
+        </div>
       </div>
 
       {profileError && (
