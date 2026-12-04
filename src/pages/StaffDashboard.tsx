@@ -3,7 +3,7 @@
 // The browser never sets timestamps or the data source: database triggers set updated_at = now()
 // and force source = 'hospital_reported' for every signed-in staff write.
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import RequireAuth from '../components/RequireAuth'
 import {
@@ -712,6 +712,9 @@ function CustomCategorySetup({ existingCategories, savingMap, rowErrors, onCreat
 
 function DashboardContent() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedHospitalId = searchParams.get('hospital')?.trim() || null
+  const [ownerMode, setOwnerMode] = useState(false)
   const [hospitalId, setHospitalId] = useState<string | null>(null)
   const [hospitalName, setHospitalName] = useState('')
   const [resources, setResources] = useState<Resource[]>([])
@@ -733,37 +736,85 @@ function DashboardContent() {
     void supabase.auth.signOut().finally(() => navigate('/staff', { replace: true }))
   }, [navigate])
 
-  // Which hospital does this login belong to? (staff_profiles: one row per staff user)
+  // Resolve target hospital: ?hospital=<id> is honoured ONLY after verifying admin_users membership.
   useEffect(() => {
+    let cancelled = false
     async function fetchProfile() {
       const { data: { user }, error: userErr } = await supabase.auth.getUser()
+      if (cancelled) return
       if (userErr || !user) {
         sessionExpired()
         return
       }
+
+      if (requestedHospitalId) {
+        const { data: adminRow, error: adminErr } = await supabase
+          .from('admin_users')
+          .select('user_id')
+          .eq('user_id', user.id)
+          .maybeSingle()
+        if (cancelled) return
+        if (!adminErr && adminRow) {
+          const { data: hospRow, error: hospErr } = await supabase
+            .from('hospitals')
+            .select('id, name')
+            .eq('id', requestedHospitalId)
+            .maybeSingle()
+          if (cancelled) return
+          if (hospErr) {
+            if (isAuthProblem(hospErr)) return sessionExpired()
+            setOwnerMode(false)
+            setHospitalId(null)
+            setProfileError('Could not load the requested hospital. Check your connection and refresh.')
+            setLoading(false)
+            return
+          }
+          if (!hospRow) {
+            setOwnerMode(false)
+            setHospitalId(null)
+            setProfileError('Requested hospital was not found.')
+            setLoading(false)
+            return
+          }
+          setProfileError(null)
+          setOwnerMode(true)
+          setHospitalName(hospRow.name)
+          setHospitalId(hospRow.id)
+          return
+        }
+      }
+
       const { data, error } = await supabase
         .from('staff_profiles')
         .select('hospital_id, hospitals(name)')
         .eq('user_id', user.id)
         .maybeSingle()
+      if (cancelled) return
 
       if (error) {
         if (isAuthProblem(error)) return sessionExpired()
+        setOwnerMode(false)
         setProfileError('Could not load your profile. Check your connection and refresh.')
         setLoading(false)
         return
       }
       if (!data) {
+        setOwnerMode(false)
         setProfileError('This account is not linked to a hospital yet. Ask the CareRoute administrator to link it.')
         setLoading(false)
         return
       }
       const hospital = data.hospitals as unknown as { name: string } | null
+      setProfileError(null)
+      setOwnerMode(false)
       setHospitalName(hospital?.name ?? 'Your hospital')
       setHospitalId(data.hospital_id)
     }
     void fetchProfile()
-  }, [sessionExpired])
+    return () => {
+      cancelled = true
+    }
+  }, [sessionExpired, requestedHospitalId])
 
   const fetchResources = useCallback(async (hid: string) => {
     const seq = ++fetchSeqRef.current
@@ -1051,6 +1102,19 @@ function DashboardContent() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col gap-5 p-4 sm:p-8 max-w-2xl mx-auto w-full">
+      {ownerMode && (
+        <div className="bg-cyan-950/70 border border-cyan-700 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 w-full">
+          <p className="text-cyan-100 text-sm font-semibold">
+            Owner mode - Managing {hospitalName}
+          </p>
+          <Link
+            to="/admin"
+            className="text-xs font-semibold text-cyan-200 underline hover:text-white"
+          >
+            Back to Admin
+          </Link>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 w-full">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white leading-tight">

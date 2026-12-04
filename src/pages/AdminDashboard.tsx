@@ -2,15 +2,15 @@
 // The page only DISPLAYS what the database allows: admin status comes from the admin_users table
 // (RLS) and every write is checked by database policies using is_admin(). Hiding the page is not the security.
 import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import RequireAuth from '../components/RequireAuth'
 import { buildOverview, validateHospitalForm, type HospitalForm, type ReportStatus } from '../lib/adminStats'
-import type { Hospital, Resource } from '../lib/search'
+import { STALE_MINUTES, type Hospital, type Resource } from '../lib/search'
 
 const STATUS_LABEL: Record<ReportStatus, { text: string; cls: string }> = {
   reporting: { text: 'Reporting', cls: 'bg-emerald-900 text-emerald-200 border-emerald-700' },
-  stale: { text: 'Stale', cls: 'bg-red-900 text-red-200 border-red-700' },
+  stale: { text: 'Outdated', cls: 'bg-red-900 text-red-200 border-red-700' },
   demo_only: { text: 'Demo data only', cls: 'bg-slate-800 text-slate-300 border-slate-600' },
   unreported: { text: 'Unreported', cls: 'bg-amber-900 text-amber-200 border-amber-700' },
 }
@@ -39,6 +39,10 @@ function AdminContent() {
   const [formError, setFormError] = useState<string | null>(null)
   const [formOk, setFormOk] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Hospital | null>(null)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const load = useCallback(async () => {
     const [h, r, s] = await Promise.all([
@@ -93,6 +97,36 @@ function AdminContent() {
     window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
   }
 
+  function openDeleteModal(h: Hospital) {
+    setDeleteTarget(h)
+    setDeleteConfirmText('')
+    setDeleteError(null)
+  }
+
+  async function confirmDeleteHospital() {
+    if (!deleteTarget || deleting || deleteConfirmText !== deleteTarget.name) return
+    setDeleting(true)
+    setDeleteError(null)
+    const { data, error } = await supabase.from('hospitals').delete().eq('id', deleteTarget.id).select('id')
+    setDeleting(false)
+    if (error) {
+      setDeleteError('Delete failed: ' + error.message)
+      return
+    }
+    if (!data || data.length !== 1) {
+      setDeleteError('Hospital was not deleted. Check database permissions or linked records.')
+      return
+    }
+    if (editingId === deleteTarget.id) {
+      setEditingId(null)
+      setForm(EMPTY)
+      setVerified(false)
+    }
+    setDeleteTarget(null)
+    setDeleteConfirmText('')
+    void load()
+  }
+
   const shell = 'min-h-screen bg-slate-950 text-white p-4 sm:p-8 max-w-4xl mx-auto w-full flex flex-col gap-6'
   if (access === 'checking') return <main className={shell}><p className="text-slate-400 text-sm">Checking admin access…</p></main>
   if (access !== 'admin') {
@@ -135,7 +169,7 @@ function AdminContent() {
       <section aria-label="Summary" className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {card('Registered hospitals', o.totalHospitals)}
         {card('Reporting (fresh)', o.counts.reporting, 'text-emerald-300')}
-        {card('Stale (over 2 h)', o.counts.stale, 'text-red-300')}
+        {card(`Outdated (over ${STALE_MINUTES / 60} h)`, o.counts.stale, 'text-red-300')}
         {card('Unreported', o.counts.unreported, 'text-amber-300')}
         {card('Demo data only', o.counts.demo_only, 'text-slate-300')}
         {card('No staff login linked', o.noStaff, 'text-amber-300')}
@@ -167,9 +201,16 @@ function AdminContent() {
                 <p className="text-slate-400 text-xs">{h.address ?? 'No address'} · {h.phone ?? 'No phone'}</p>
                 <p className="text-slate-400 text-xs">Last real update: {ago(lastUpdate)} · Staff logins: {staffCount}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${STATUS_LABEL[status].cls}`}>{STATUS_LABEL[status].text}</span>
+                <Link
+                  to={`/staff/dashboard?hospital=${encodeURIComponent(h.id)}`}
+                  className="inline-flex items-center min-h-12 px-4 rounded-xl bg-cyan-800 hover:bg-cyan-700 text-white text-sm font-semibold"
+                >
+                  Manage beds &amp; equipment
+                </Link>
                 <button onClick={() => startEdit(h)} className="min-h-12 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold">Edit</button>
+                <button onClick={() => openDeleteModal(h)} className="min-h-12 px-4 rounded-xl bg-red-950/70 border border-red-800 hover:bg-red-900/70 text-red-200 text-sm font-semibold">Delete hospital</button>
               </div>
             </li>))}
           {hospitals.length === 0 && !loadError && <li className="text-slate-400 text-sm">No hospitals yet.</li>}
@@ -193,6 +234,74 @@ function AdminContent() {
           {editingId && <button onClick={() => { setEditingId(null); setForm(EMPTY); setVerified(false) }} className="min-h-12 px-5 rounded-xl bg-slate-700 text-sm font-semibold">Cancel</button>}
         </div>
       </section>
+
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-hospital-title"
+          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-slate-900 border border-red-800 rounded-2xl p-5 flex flex-col gap-3 shadow-xl">
+            <h2 id="delete-hospital-title" className="text-lg font-bold text-red-200">
+              Delete {deleteTarget.name}?
+            </h2>
+            <p className="text-sm text-slate-200">
+              This action is <strong>permanent</strong> and cannot be undone.
+            </p>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 flex flex-col gap-1">
+              <p>
+                <strong>Resource categories affected:</strong>{' '}
+                {(() => {
+                  const cats = resources.filter((r) => r.hospital_id === deleteTarget.id).map((r) => r.category)
+                  return cats.length > 0 ? cats.join(', ') : 'None'
+                })()}
+              </p>
+              <p>
+                <strong>Staff links affected:</strong>{' '}
+                {staffIds.filter((id) => id === deleteTarget.id).length}
+              </p>
+            </div>
+            <div>
+              <label htmlFor="confirm-delete-name" className="block text-xs text-slate-300 mb-1">
+                Type <span className="font-semibold text-white">{deleteTarget.name}</span> to confirm:
+              </label>
+              <input
+                id="confirm-delete-name"
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                disabled={deleting}
+                className={input}
+                placeholder={deleteTarget.name}
+              />
+            </div>
+            {deleteError && (
+              <p role="alert" className="text-red-200 bg-red-950/60 border border-red-700 rounded-lg px-3 py-2 text-xs">
+                {deleteError}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 mt-1">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => { setDeleteTarget(null); setDeleteConfirmText(''); setDeleteError(null) }}
+                className="min-h-11 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting || deleteConfirmText !== deleteTarget.name}
+                onClick={() => void confirmDeleteHospital()}
+                className="min-h-11 px-4 rounded-xl bg-red-700 hover:bg-red-600 text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {deleting ? 'Deleting…' : 'Delete hospital permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

@@ -15,12 +15,17 @@ export default function StaffLogin() {
     setError(null)
     setLoading(true)
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
-    if (error) {
+    if (error || !data.user) {
       setError('Invalid email or password.')
     } else {
-      navigate('/staff/dashboard')
+      const { data: adminRow } = await supabase
+        .from('admin_users')
+        .select('user_id')
+        .eq('user_id', data.user.id)
+        .maybeSingle()
+      navigate(adminRow ? '/admin' : '/staff/dashboard')
     }
     setLoading(false)
   }
