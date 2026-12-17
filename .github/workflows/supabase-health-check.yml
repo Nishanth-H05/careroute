@@ -57,6 +57,16 @@ jobs:
 
           if [ "$http_code" -ne 200 ]; then
             echo "::error::Supabase health check failed with unexpected HTTP status ${http_code}."
+            if [ -s "$tmp_body" ]; then
+              echo "Response body (truncated to 1000 bytes):"
+              head -c 1000 "$tmp_body"
+              echo ""
+            else
+              echo "Response body was empty."
+            fi
+            if [ "$http_code" -eq 404 ]; then
+              echo "::notice::HTTP 404 usually means SUPABASE_URL in GitHub Secrets has a typo, extra path (such as /rest/v1), or uses the dashboard URL instead of https://<project-ref>.supabase.co."
+            fi
             exit 1
           fi
 
