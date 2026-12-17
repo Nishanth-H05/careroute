@@ -1,0 +1,63 @@
+name: Supabase Health Check
+
+on:
+  schedule:
+    # Runs once daily at 06:15 UTC (off-peak to avoid top-of-hour queue delays)
+    - cron: '15 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    name: Verify Supabase Connectivity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Run read-only Supabase health check
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "::error::Missing required GitHub Secrets: SUPABASE_URL and/or SUPABASE_ANON_KEY."
+            exit 1
+          fi
+
+          # Strip any trailing slash from SUPABASE_URL
+          BASE_URL="${SUPABASE_URL%/}"
+          ENDPOINT="${BASE_URL}/rest/v1/hospitals?select=id&limit=1"
+
+          tmp_body="$(mktemp)"
+          trap 'rm -f "$tmp_body"' EXIT
+
+          set +e
+          http_code=$(
+            curl --silent --show-error \
+              --connect-timeout 10 \
+              --max-time 20 \
+              --output "$tmp_body" \
+              --write-out "%{http_code}" \
+              --header "apikey: ${SUPABASE_ANON_KEY}" \
+              --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+              --header "Accept: application/json" \
+              "$ENDPOINT"
+          )
+          curl_exit=$?
+          set -e
+
+          if [ "$curl_exit" -ne 0 ]; then
+            echo "::error::Supabase health check failed due to a network or curl error (exit code: ${curl_exit})."
+            exit 1
+          fi
+
+          if [ "$http_code" -ne 200 ]; then
+            echo "::error::Supabase health check failed with unexpected HTTP status ${http_code}."
+            exit 1
+          fi
+
+          echo "Supabase health check succeeded (HTTP ${http_code}). Database is reachable and responding to read-only queries."
